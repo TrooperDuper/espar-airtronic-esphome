@@ -136,6 +136,7 @@ void EsparCanComponent::loop() {
   if (heater_connected_ && (now - heater_last_seen_) > HEARTBEAT_TIMEOUT_MS) {
     heater_connected_ = false;
     ESP_LOGW(TAG, "Heater heartbeat lost — waiting for reconnect");
+    resume_after_lock_ = false;
     if (connected_sensor_) connected_sensor_->publish_state(false);
     publish_fault_("Heartbeat lost");
   }
@@ -147,9 +148,8 @@ void EsparCanComponent::loop() {
       failed_start_count_++;
       ESP_LOGW(TAG, "Startup timeout — failed start #%u", failed_start_count_);
       if (failed_start_count_ >= MAX_FAILED_STARTS) {
-        locked_out_  = true;
-        cmd_heating_ = false;
-        cmd_fan_     = false;
+        locked_out_ = true;
+        drop_request_("lockout: startup timeout");
         publish_fault_("LOCKOUT: max failed starts — power-cycle heater to reset");
         ESP_LOGE(TAG, "Heater locked out.  Power-cycle to reset.");
       } else {
@@ -196,6 +196,7 @@ void EsparCanComponent::control(const climate::ClimateCall &call) {
 
   if (call.get_mode().has_value()) {
     this->mode = *call.get_mode();
+    resume_after_lock_ = false;  // a new choice replaces a request waiting on the IDLE lock
     changed = true;
     ESP_LOGI(TAG, "Climate mode → %s",
       this->mode == climate::CLIMATE_MODE_HEAT     ? "HEAT" :
@@ -235,6 +236,20 @@ void EsparCanComponent::set_current_temperature_sensor(sensor::Sensor *s) {
     this->current_temperature = val;
     this->publish_state();
   });
+}
+
+// The component ends the user's request on its own: command IDLE and show OFF, so
+// the entity never says HEAT while 0x54 sends IDLE. Sets the fields directly
+// because apply_climate_mode_() does nothing during a lockout.
+void EsparCanComponent::drop_request_(const char *why) {
+  cmd_heating_          = false;
+  cmd_fan_              = false;
+  waiting_heat_confirm_ = false;
+  resume_after_lock_    = false;
+  if (this->mode == climate::CLIMATE_MODE_OFF) return;
+  ESP_LOGW(TAG, "Climate → OFF (%s)", why);
+  this->mode = climate::CLIMATE_MODE_OFF;
+  this->publish_state();
 }
 
 // Climate mode → command. The heater has the real setpoint and decides by itself
@@ -462,13 +477,30 @@ void EsparCanComponent::parse_0x2C4_(const twai_message_t &msg) {
                      || (new_flag_0x20 != flag_0x20_);
 
   // ── Active fault detection ─────────────────────────────────────────────
-  if (new_state == HEATER_STATE_FAULT && heater_d1_state_ != HEATER_STATE_FAULT) {
+  // A 0x0B straight from an IDLE-locked IDLE (no start, no flame) while HEAT/FAN
+  // is requested is the heater refusing the request, not a combustion fault. Seen
+  // 2026-11-26: HEAT 24 s after a power-cycle → one 0x0B frame → clean IDLE, lock
+  // gone. Keep the mode and re-send once the resume block below sees a clean
+  // IDLE. Only one re-send: afterwards idle_lock_ is false, so a second 0x0B is
+  // handled as a real fault.
+  bool lock_rejection = new_state == HEATER_STATE_FAULT && heater_d1_state_ == HEATER_STATE_IDLE
+                        && idle_lock_ && auto_clear_idle_lock_ && !idle_lock_gave_up_
+                        && !flame_active_ && (cmd_heating_ || cmd_fan_);
+  if (lock_rejection) {
+    ESP_LOGW(TAG, "FAULT while IDLE-locked (D2=0x%02X D3=0x%02X, no start attempt) — treating as lock rejection, "
+             "%s stays pending until the lock clears", new_sub, new_fault_code, cmd_heating_ ? "HEAT" : "FAN");
+    read_fault_memory();  // see whether the heater stored a code for it (diagnostics only)
+    cmd_heating_          = false;  // IDLE for now: the IDLE → request edge is what the heater needs
+    cmd_fan_              = false;
+    waiting_heat_confirm_ = false;
+    resume_after_lock_    = true;
+    publish_fault_("IDLE LOCK: request rejected — resending when the lock clears");
+  } else if (new_state == HEATER_STATE_FAULT && heater_d1_state_ != HEATER_STATE_FAULT) {
     // First frame of fault state — command idle and report immediately
     ESP_LOGE(TAG, "HEATER FAULT detected! D1=0x0B D2=0x%02X FaultCode=0x%02X", new_sub, new_fault_code);
     post_fault_window_ = true;
     read_fault_memory();  // fetch the P-code behind it (diagnostics only)
-    cmd_heating_ = false;
-    cmd_fan_     = false;
+    drop_request_("heater fault");
 
     std::string fault_msg = "FAULT";
     if (new_fault_code & HEATER_FAULT_FLAME) {
@@ -524,6 +556,18 @@ void EsparCanComponent::parse_0x2C4_(const twai_message_t &msg) {
     publish_fault_("OK");
   }
 
+  // Request rejected by an IDLE lock (see lock_rejection above): a clean IDLE
+  // means the lock is gone, so send it again. Separate from the release branch
+  // so it also works if the 0x0B frame itself carried D3=0.
+  if (resume_after_lock_ && new_state == HEATER_STATE_IDLE && new_fault_code == HEATER_FAULT_NONE) {
+    resume_after_lock_ = false;
+    idle_lock_         = false;
+    idle_lock_phase_   = 0;
+    ESP_LOGW(TAG, "IDLE lock cleared — re-sending the %s request (one try)",
+             this->mode == climate::CLIMATE_MODE_HEAT ? "HEAT" : "FAN");
+    apply_climate_mode_();  // cmd_* are false, so apply_mode_() doesn't skip it
+  }
+
   heater_fault_code_ = new_fault_code;
 
   // ── Error tracking: startup state transitions ──────────────────────
@@ -541,9 +585,8 @@ void EsparCanComponent::parse_0x2C4_(const twai_message_t &msg) {
       failed_start_count_++;
       ESP_LOGW(TAG, "STARTUP → IDLE without HEATING — failed start #%u", failed_start_count_);
       if (failed_start_count_ >= MAX_FAILED_STARTS) {
-        locked_out_  = true;
-        cmd_heating_ = false;
-        cmd_fan_     = false;
+        locked_out_ = true;
+        drop_request_("lockout: failed starts");
         publish_fault_("LOCKOUT: max failed starts — power-cycle heater to reset");
         ESP_LOGE(TAG, "Heater locked out after %u consecutive failed starts", failed_start_count_);
       } else {
@@ -1039,6 +1082,7 @@ void EsparCanComponent::set_tx_standby(bool s) {
     // Drop command state so we re-sync cleanly on resume
     cmd_heating_      = false;
     cmd_fan_          = false;
+    resume_after_lock_ = false;
   } else {
     ESP_LOGI(TAG, "CAN TX standby OFF — re-running init burst");
     // Re-arm other-controller detection: if a controller was seen during
@@ -1315,6 +1359,7 @@ void EsparCanComponent::handle_idle_lock_(uint32_t now) {
           ESP_LOGE(TAG, "IDLE lock not released after %u attempts — set mode Off then On, or power-cycle the heater",
                    (unsigned) idle_lock_attempts_);
           publish_fault_("IDLE LOCK: auto-clear failed — toggle Off/On or power-cycle heater");
+          if (resume_after_lock_) drop_request_("IDLE lock not released");
         }
         return;
       }

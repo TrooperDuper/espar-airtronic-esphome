@@ -436,6 +436,11 @@ class EsparCanComponent : public climate::Climate,
   uint8_t  failed_start_count_{0};
   bool     locked_out_{false};
   bool     waiting_heat_confirm_{false};
+  // HEAT/FAN rejected with a 0x0B frame while IDLE-locked: re-send it once the lock clears
+  bool     resume_after_lock_{false};
+  // The component drops the user's request on its own (fault, lockout): command
+  // IDLE and set the climate to OFF so HA and the heater agree.
+  void drop_request_(const char *why);
 
   // ── UDS diagnostics ───────────────────────────────────────────────────
   bool     diag_enabled_{false};      // `diagnostics:` block present
