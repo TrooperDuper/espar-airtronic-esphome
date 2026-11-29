@@ -155,8 +155,9 @@ static constexpr uint16_t DIAG_DIDS[DIAG_ITEM_COUNT] = {
 };
 
 // ── GPIO ─────────────────────────────────────────────────────────────────
-static constexpr gpio_num_t CAN_TX_PIN = GPIO_NUM_27;
-static constexpr gpio_num_t CAN_RX_PIN = GPIO_NUM_26;
+// Defaults: WeAct CAN485 V1.0. Override with can_tx_pin / can_rx_pin.
+static constexpr gpio_num_t CAN_TX_PIN_DEFAULT = GPIO_NUM_27;
+static constexpr gpio_num_t CAN_RX_PIN_DEFAULT = GPIO_NUM_26;
 
 
 class EsparCanComponent : public climate::Climate,
@@ -199,6 +200,7 @@ class EsparCanComponent : public climate::Climate,
   // Controller identity: 24-bit ID sent in 0x60D D3–D5, and the
   // last byte of init frame 0x62. Changing either at runtime re-runs the init
   // handshake (same path as leaving CAN standby).
+  void set_can_pins(uint8_t tx, uint8_t rx) { can_tx_pin_ = (gpio_num_t) tx; can_rx_pin_ = (gpio_num_t) rx; }
   void set_controller_id(uint32_t id24);
   void set_init_0x62_byte(uint8_t b);
   uint8_t  get_init_0x62_byte() const { return init_62_last_; }
@@ -369,6 +371,8 @@ class EsparCanComponent : public climate::Climate,
   uint8_t  settings_change_ctr_{0};   // 0x63 D4, counts 1→2→3→1 with every change (0 after power-up)
   // Controller identity. Defaults = the maintainer's EasyStart Pro. The heater
   // accepted any ID tested (incl. made-up and MAC-derived) and doesn't check 0x62 D8.
+  gpio_num_t can_tx_pin_{CAN_TX_PIN_DEFAULT};
+  gpio_num_t can_rx_pin_{CAN_RX_PIN_DEFAULT};
   uint8_t ctrl_id_[3]{0x82, 0xB6, 0x09};  // 0x60D D3–D5
   uint8_t init_62_last_{0xF1};            // 0x62 D8
 
