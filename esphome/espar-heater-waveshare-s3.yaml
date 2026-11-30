@@ -1,0 +1,135 @@
+# =============================================================================
+#  Espar CAN controller — Waveshare ESP32-S3-RS485-CAN
+#
+#  Same component as espar-heater.yaml, on the Waveshare board:
+#    CAN TX GPIO15, CAN RX GPIO16, isolated TJA1051T/3, 500 kbps
+#    CAN 120R jumper on NC when the harness is already terminated
+#    (Airtronic harness: two 120 ohm inside) — see
+#    docs/hardware/waveshare-esp32-s3-rs485-can/README.md
+#    Never power from USB-C and the 7-36 V terminal at the same time.
+#
+#  This board TRANSMITS: it replaces the EasyStart Pro on the bus.
+#  Unplug the Pro (or pull its fuse) before leaving CAN Standby, otherwise
+#  both send the same CAN IDs and the heater stores P000342.
+#  The node boots in CAN Standby (sends nothing) as a safety net.
+# =============================================================================
+
+esphome:
+  name: espar-heater-s3
+  friendly_name: Espar Heater
+
+esp32:
+  board: esp32-s3-devkitc-1
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Espar-Heater Fallback Hotspot"
+    password: !secret fallback_hotspot_password
+
+captive_portal:
+
+logger:
+  level: DEBUG
+  hardware_uart: USB_SERIAL_JTAG
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [espar_can]
+
+espar_can:
+  id: espar
+  name: "Espar Heater"
+  can_tx_pin: 15
+  can_rx_pin: 16
+  # Room temperature: the heater's own intake sensor, read over UDS
+  # (read-only). Set room_sensor: controller and current_temperature_sensor
+  # to regulate on a Home Assistant sensor instead.
+  room_sensor: heater
+  max_run_time: 120min
+  heater_state:
+    name: "Espar Heater State"
+    icon: mdi:fire
+  flame_active:
+    name: "Espar Heating"
+    device_class: running
+  flag_0x20:
+    name: "Espar Status Flag 0x20"
+  heater_connected:
+    name: "Espar Connected"
+    device_class: connectivity
+  fault_text:
+    name: "Espar Fault"
+    icon: mdi:alert-circle-outline
+  # Read-only heater diagnostics over UDS (0x7A0 → 0x73C). Nothing is written,
+  # reset or cleared. Keys: esphome/README.md, "Heater diagnostics".
+  diagnostics:
+    update_interval: 10s
+    flame_detected:
+      name: "Espar Flame"
+    combustion_phase:
+      name: "Espar Phase"
+    intake_temperature:
+      name: "Espar Intake Temperature"
+    flame_temperature:
+      name: "Espar Flame Temperature"
+    supply_voltage:
+      name: "Espar Supply Voltage"
+    power_demand:
+      name: "Espar Power Demand"
+    fuel_rate:
+      name: "Espar Fuel Rate"
+    operating_hours:
+      name: "Espar Operating Hours"
+    fault_memory:
+      name: "Espar Fault Memory"
+
+sensor:
+  - platform: wifi_signal
+    name: "Espar Node WiFi Signal"
+    update_interval: 60s
+
+binary_sensor:
+  - platform: status
+    name: "Espar Node Status"
+    device_class: connectivity
+
+button:
+  - platform: restart
+    name: "Restart Espar Controller"
+    icon: mdi:restart
+
+# CAN Standby: ON = the node sends nothing. Boots ON (safety net); switch it
+# OFF only once the EasyStart Pro is off the bus.
+switch:
+  - platform: template
+    name: "Espar CAN Standby"
+    id: espar_standby
+    icon: mdi:pause-circle-outline
+    restore_mode: ALWAYS_ON
+    optimistic: true
+    turn_on_action:
+      - lambda: id(espar).set_tx_standby(true);
+    turn_off_action:
+      - lambda: id(espar).set_tx_standby(false);
+
+web_server:
+  port: 80
+
+safe_mode:
+
+mdns:

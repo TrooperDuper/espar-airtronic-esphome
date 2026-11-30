@@ -157,6 +157,8 @@ espar_can:
                                         # heater is busy stops it normally and keeps the bus alive until
                                         # the reboot (no P000307/P000440). Climate comes back Off. #27
 
+  can_tx_pin: 27                        # optional; CAN TX GPIO (default: WeAct CAN485 V1.0)
+  can_rx_pin: 26                        # optional; CAN RX GPIO (Waveshare ESP32-S3-RS485-CAN: 15 / 16)
   controller_id: 0x82B609               # optional; 24-bit ID sent in 0x60D D3–D5 (default shown)
   init_0x62_byte: 0xF1                  # optional; last byte of init frame 0x62 (default shown)
                                         # The heater accepted every value tested; leave as-is unless

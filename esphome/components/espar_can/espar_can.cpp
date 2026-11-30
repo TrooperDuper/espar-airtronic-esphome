@@ -29,12 +29,15 @@ static const char *const TAG = "espar_can";
 void EsparCanComponent::setup() {
   ESP_LOGCONFIG(TAG, "Initialising Espar CAN controller...");
 
-  twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT(CAN_TX_PIN, CAN_RX_PIN, TWAI_MODE_NORMAL);
+  twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT(can_tx_pin_, can_rx_pin_, TWAI_MODE_NORMAL);
+  // The default RX queue (5 frames) overflows on an EasyStart Pro init burst
+  // (18 frames ~4 ms apart): "CAN RX queue full" seen on a D2 24 V.
+  g.rx_queue_len = 32;
   twai_timing_config_t  t = TWAI_TIMING_CONFIG_500KBITS();
   twai_filter_config_t  f = TWAI_FILTER_CONFIG_ACCEPT_ALL();
 
   if (twai_driver_install(&g, &t, &f) != ESP_OK) {
-    ESP_LOGE(TAG, "TWAI driver install failed — check GPIO27/26 wiring");
+    ESP_LOGE(TAG, "TWAI driver install failed — check CAN TX GPIO%d / RX GPIO%d wiring", can_tx_pin_, can_rx_pin_);
     this->mark_failed();
     return;
   }
@@ -1461,7 +1464,7 @@ void EsparCanComponent::publish_fault_(const std::string &msg) {
 
 void EsparCanComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "Espar Airtronic S3 CAN Controller:");
-  ESP_LOGCONFIG(TAG, "  CAN TX: GPIO%d  RX: GPIO%d  500 kbps", CAN_TX_PIN, CAN_RX_PIN);
+  ESP_LOGCONFIG(TAG, "  CAN TX: GPIO%d  RX: GPIO%d  500 kbps", can_tx_pin_, can_rx_pin_);
   ESP_LOGCONFIG(TAG, "  Cabin temp unit: %s", cabin_temp_fahrenheit_ ? "fahrenheit (converting °F→°C)" : "celsius (passthrough)");
   ESP_LOGCONFIG(TAG, "  Controller ID (0x60D D3-D5): %02X %02X %02X | 0x62 D8: 0x%02X",
                 ctrl_id_[0], ctrl_id_[1], ctrl_id_[2], init_62_last_);

@@ -1,0 +1,252 @@
+# =============================================================================
+#  Espar CAN capture — Waveshare ESP32-S3-RS485-CAN, LISTEN-ONLY
+#
+#  Passive logger: the TWAI controller runs in hardware LISTEN_ONLY mode, so
+#  this board cannot transmit anything on the heater bus (not even ACKs).
+#  Safe to run next to a real EasyStart Pro.
+#
+#  Every received frame is logged on the "csv" tag in the SavvyCAN format used
+#  by captures/ (Time Stamp,ID,Extended,Dir,Bus,LEN,D1..D8). Turn a log into a
+#  capture file with tools/esphome_log_to_csv.py.
+#
+#  Hardware (see docs/hardware/waveshare-esp32-s3-rs485-can/README.md):
+#    CAN TX GPIO15, CAN RX GPIO16, isolated TJA1051T/3, 500 kbps
+#    120R jumper H1 NOT fitted (the harness already has its two 120 ohm)
+#    Never power from USB-C and the 7-36 V terminal at the same time.
+# =============================================================================
+
+substitutions:
+  name: espar-capture
+  can_bit_rate: 500kbps
+
+esphome:
+  name: ${name}
+  friendly_name: Espar CAN Capture
+
+esp32:
+  board: esp32-s3-devkitc-1
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG
+  # Native USB of the ESP32-S3 (GPIO19/20) — serial console on the USB-C port.
+  hardware_uart: USB_SERIAL_JTAG
+  logs:
+    # One line per frame on the "csv" tag; keep the rest of the log quiet.
+    canbus: INFO
+    esp32_can: INFO
+    sensor: WARN
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # Fallback hotspot: join it with the laptop in the vehicle, then
+  # `esphome logs` reaches the board at 192.168.4.1 (board powered from 24 V,
+  # no USB cable needed).
+  ap:
+    ssid: "Espar-Capture"
+    password: !secret fallback_hotspot_password
+
+captive_portal:
+
+# Web page on the board's IP (or 192.168.4.1 on the hotspot): lets you press
+# the "Marker" button from a phone during a capture.
+web_server:
+  port: 80
+
+# Marker: press it right when you do something on the EasyStart Pro. It writes
+# a "mark" line with the same clock as the frames, so the capture shows exactly
+# where each action happened (tools/esphome_log_to_csv.py saves them aside as "repères").
+button:
+  - platform: template
+    name: "Marker"
+    icon: mdi:map-marker
+    on_press:
+      - lambda: |-
+          id(mark_count)++;
+          ESP_LOGI("mark", "%llu,%u", (unsigned long long) esp_timer_get_time(),
+                   (unsigned) id(mark_count));
+
+globals:
+  - id: frames_total
+    type: uint32_t
+    initial_value: "0"
+  - id: frames_window
+    type: uint32_t
+    initial_value: "0"
+  - id: mark_count
+    type: uint32_t
+    initial_value: "0"
+
+canbus:
+  - platform: esp32_can
+    id: can_bus
+    tx_pin: GPIO15
+    rx_pin: GPIO16
+    can_id: 0            # required by ESPHome; never used to send
+    bit_rate: ${can_bit_rate}
+    mode: LISTENONLY
+    # The EasyStart Pro sends its init burst (18 frames) about 3.5 ms apart.
+    # The default RX queue overflowed while every frame is logged, so 7 of
+    # the 18 init frames were lost on the first D2 24 V capture.
+    rx_queue_len: 64
+    on_frame:
+      # can_id_mask 0 = accept every standard (11-bit) frame
+      - can_id: 0
+        can_id_mask: 0
+        then:
+          - lambda: |-
+              char data[3 * 8 + 1];
+              size_t n = 0;
+              for (uint8_t b : x) n += snprintf(data + n, sizeof(data) - n, "%02X,", b);
+              data[n] = '\0';
+              ESP_LOGI("csv", "%llu,%08X,false,Rx,0,%u,%s",
+                       (unsigned long long) esp_timer_get_time(), (unsigned) can_id,
+                       (unsigned) x.size(), data);
+              id(frames_total)++;
+              id(frames_window)++;
+      # Live heater state / fault from 0x2C4 (passive decode, see
+      # docs/protocol-reference.md). Fault codes stored in the heater's memory
+      # need a diagnostic request and are not available in listen-only mode.
+      - can_id: 0x2C4
+        then:
+          - lambda: |-
+              if (x.size() < 3) return;
+              const uint8_t d1 = x[0], d2 = x[1], d3 = x[2];
+              const char *state;
+              switch (d1) {
+                case 0x01: state = "Stopping"; break;
+                case 0x02: state = "Startup"; break;
+                case 0x03: state = (d2 & 0x08) && d3 == 0 ? "Cooldown" : "Idle"; break;
+                case 0x08: state = "Init"; break;
+                case 0x09: state = "Heating"; break;
+                case 0x0B: state = "FAULT"; break;
+                case 0x21: state = "Fan"; break;
+                default: state = "Unknown"; break;
+              }
+              char st[32];
+              snprintf(st, sizeof(st), "%s (D1=%02X)", state, d1);
+              std::string fault;
+              if (d3 == 0) {
+                fault = "OK";
+              } else {
+                if (d3 & 0x20) fault += "Flame loss / fuel starvation; ";
+                if (d3 & 0x40) fault += "Overtemperature / exhaust blocked; ";
+                if (d3 & 0x04) fault += "Power-up lock; ";
+                if (d3 & ~0x64) fault += "Unknown bits; ";
+                char raw[16];
+                snprintf(raw, sizeof(raw), "D3=0x%02X", d3);
+                fault += raw;
+              }
+              if (id(heater_state).state != st) {
+                ESP_LOGW("heater", "state %s", st);
+                id(heater_state).publish_state(st);
+              }
+              if (x.size() >= 6) {
+                const uint16_t t = x[4] | (x[5] << 8);
+                const float t_c = t != 0xFFFE ? t / 10.0f - 50.0f : NAN;
+                if (!(std::isnan(t_c) && std::isnan(id(heater_temp).state)) && t_c != id(heater_temp).state)
+                  id(heater_temp).publish_state(t_c);
+              }
+              if (id(heater_fault).state != fault) {
+                ESP_LOGW("heater", "fault %s", fault.c_str());
+                id(heater_fault).publish_state(fault);
+              }
+      # What the controller (EasyStart Pro) asks for: 0x54 mode, setpoint and
+      # the room temperature it sends. Passive decode, logged on change.
+      - can_id: 0x54
+        then:
+          - lambda: |-
+              if (x.size() < 6) return;
+              const uint16_t sp = x[2] | (x[3] << 8);
+              const uint16_t room = x[4] | (x[5] << 8);
+              char cmd[40];
+              if (x[0] == 0x00 && x[1] == 0x00) snprintf(cmd, sizeof(cmd), "Off");
+              else if (x[0] == 0x01 && x[1] == 0x02) snprintf(cmd, sizeof(cmd), "Fan");
+              else if (x[0] == 0x01 && x[1] == 0x05 && sp != 0xFFFE)
+                snprintf(cmd, sizeof(cmd), "Heat %.1f C", sp / 10.0f);
+              else snprintf(cmd, sizeof(cmd), "Unknown %02X %02X", x[0], x[1]);
+              if (id(pro_command).state != cmd) {
+                ESP_LOGW("pro", "command %s", cmd);
+                id(pro_command).publish_state(cmd);
+              }
+              const float sp_c = (x[1] == 0x05 && sp != 0xFFFE) ? sp / 10.0f : NAN;
+              const float room_c = room != 0xFFFE ? room / 10.0f - 50.0f : NAN;
+              if (!(std::isnan(sp_c) && std::isnan(id(pro_setpoint).state)) && sp_c != id(pro_setpoint).state)
+                id(pro_setpoint).publish_state(sp_c);
+              if (!(std::isnan(room_c) && std::isnan(id(pro_room_temp).state)) && room_c != id(pro_room_temp).state)
+                id(pro_room_temp).publish_state(room_c);
+      # Extended (29-bit) frames: not expected on this heater, logged if seen
+      - can_id: 0
+        can_id_mask: 0
+        use_extended_id: true
+        then:
+          - lambda: |-
+              char data[3 * 8 + 1];
+              size_t n = 0;
+              for (uint8_t b : x) n += snprintf(data + n, sizeof(data) - n, "%02X,", b);
+              data[n] = '\0';
+              ESP_LOGI("csv", "%llu,%08X,true,Rx,0,%u,%s",
+                       (unsigned long long) esp_timer_get_time(), (unsigned) can_id,
+                       (unsigned) x.size(), data);
+              id(frames_total)++;
+              id(frames_window)++;
+
+interval:
+  # Heartbeat line: frames per second. 0 fr/s with the heater powered means
+  # wrong wiring (H/L swapped, no ground bridge) or wrong bit rate.
+  - interval: 10s
+    then:
+      - lambda: |-
+          ESP_LOGI("stats", "%.1f frames/s, %u frames total",
+                   id(frames_window) / 10.0f, (unsigned) id(frames_total));
+          id(frames_window) = 0;
+
+text_sensor:
+  - platform: template
+    id: heater_state
+    name: "Heater state"
+  - platform: template
+    id: heater_fault
+    name: "Heater fault"
+  - platform: template
+    id: pro_command
+    name: "Controller command"
+
+sensor:
+  - platform: template
+    id: pro_setpoint
+    name: "Controller setpoint"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+  - platform: template
+    id: pro_room_temp
+    name: "Controller room temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+  - platform: template
+    id: heater_temp
+    name: "Heater regulating temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+  - platform: template
+    name: "CAN frames total"
+    lambda: return id(frames_total);
+    accuracy_decimals: 0
+    update_interval: 10s
+  - platform: wifi_signal
+    name: "WiFi signal"
+    update_interval: 60s
