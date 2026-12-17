@@ -8,7 +8,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+- **Cohabitation with an EasyStart Pro** — the node joins the bus as **CAN control unit 2** next to the Pro (unit 1), like a second EasyStart Pro would. The Pro stays plugged in and in charge: Home Assistant asks the Pro (request frame `0xF9`), the Pro runs the heater and shows it on its screen. Fan, heat with setpoint and duration, stop, the Pro's clock and its 3 timers. The node answers the Pro's roll call (no MISMATCH after a Pro power cycle), repeats the Pro's order on `0xF0` and sends nothing before it has heard the Pro. Protocol and rules: [docs/cohabitation.md](docs/cohabitation.md); firmware: `esphome/espar-van-waveshare-s3.yaml`. Tested on one Airtronic D2 24 V with an EasyStart Pro and a Waveshare ESP32-S3-RS485-CAN board.
+- **Airtronic D2 24 V**: captures (`captures/d2-24v-easystart-pro/`), Waveshare ESP32-S3-RS485-CAN board notes and configs, `can_tx_pin` / `can_rx_pin` options, TWAI RX queue raised to 64, `start_in_standby`, capture tools (`tools/esphome_log_to_csv.py`, `tools/capture_summary.py`).
+
 ### Fixed
+- **ESPHome 2026.12 with ESP-IDF 6**: the Waveshare configs pin ESP-IDF 5.5.6 (ESP-IDF 6 removed the legacy `driver/twai.h` used by `espar_can`). Arduino configs are not affected.
 - **OTA update while the heater runs** ([#27](https://github.com/TrooperDuper/espar-airtronic-esphome/issues/27)). The upload blocks the main loop for ~20–30 s; a busy heater that loses its controller for more than ~15 s ends the run by itself and stores P000307 + P000440 (measured by [@farnham26](https://github.com/farnham26) on a Hydronic S3). Now, when an OTA starts with the heater busy, the component commands IDLE (a normal stop with cooldown) and a small task keeps sending the heartbeat and the IDLE command group until the reboot. The climate entity comes back as Off. New option `ota_safe_stop` (default `true`, needs an `ota:` block); nothing changes when the heater is idle or in CAN standby, or when another controller is on the bus.
 
 ---

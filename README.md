@@ -44,10 +44,11 @@ This repository documents everything collected along the way — every raw captu
 - ✅ CAN fault state decoded — `0x2C4 D1=0x0B` with named fault codes (flame loss, overtemperature)
 - ✅ WS2812 RGB LED status indicator
 - ✅ ESPHome external component — drop-in, no custom firmware needed
+- ✅ **Next to an EasyStart Pro, as CAN control unit 2** (Airtronic D2 24 V): the Pro stays plugged in and in charge, the ESP32 asks it to heat / fan / stop, sets its clock and timers. See [docs/cohabitation.md](docs/cohabitation.md)
 
 ## What's still open
 
-- ⚠️ Only tested on Airtronic S3 B2L Gasoline 12V — diesel and other variants untested
+- ⚠️ Tested on Airtronic S3 B2L Gasoline 12V and Airtronic D2 diesel 24V — other variants untested
 - ⚠️ Boot sync requires heater power and ESP32 to start together (see [known issues](#known-issues))
 
 See the [open issues](../../issues) for details and ways to contribute.

@@ -16,7 +16,7 @@
 #                             by itself after a power cut
 #    Diagnostics              read-only UDS values (flame, voltage, fuel...), read
 #                             only while the bus is awake; "Actualiser" wakes it
-#    Hors-gel                 optional: heats at 8 °C when the van gets too cold
+#    Hors-gel                 optional (off by default): heats at 8 °C when the van gets too cold
 #
 #  The board never sends anything as unit 1 (it boots in CAN standby). Cohabitation
 #  off = it only listens (and reads diagnostics while the bus is awake).
@@ -31,12 +31,16 @@
 # =============================================================================
 
 substitutions:
+  # Device name: change it, or override at build time (esphome -s name ... -s friendly_name ...)
+  # to keep the entity IDs of an existing install.
+  name: espar-heater
+  friendly_name: Espar Heater
   frost_setpoint: "8"            # the Pro's lowest setpoint, °C
   frost_check_ms: "3600000"      # Hors-gel: wake the bus once an hour to read the temperature
 
 esphome:
-  name: espar-heater-s3
-  friendly_name: Espar CAN Probe   # keeps the HA device and entity IDs
+  name: ${name}
+  friendly_name: ${friendly_name}
   includes:
     - pro_settings.h
   on_boot:
@@ -65,7 +69,7 @@ esphome:
             if (ext) return;
 
             if (can_id == 0x2C4 && len >= 3) {
-              // Kept as "<state> (D1=xx)": the HA automation "Chauffage van – alertes" uses these texts
+              // Published as "<state> (D1=xx)"
               const uint8_t d1 = d[0], d2 = d[1], d3 = d[2];
               const char *state;
               switch (d1) {
@@ -135,6 +139,8 @@ esp32:
   flash_size: 16MB
   framework:
     type: esp-idf
+    # ESP-IDF 6 (ESPHome 2026.12+ default) removed the legacy driver/twai.h used by espar_can
+    version: 5.5.6
 
 logger:
   level: DEBUG
