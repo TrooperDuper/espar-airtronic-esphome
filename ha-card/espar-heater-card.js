@@ -24,7 +24,7 @@ const I18N = {
   fNotSeen: "Pas encore vu : la carte doit être en ligne.", fToggle: "Activer le hors-gel", fLo: "Allumer sous", fHi: "Éteindre à",
   fMinus: "moins 0,5 °C", fPlus: "plus 0,5 °C", fFail: "Hors-gel : réglage non envoyé.", fPill: "Hors-gel activé",
   boardDown: "Carte injoignable", boardDownWhy: "La carte ne répond plus à Home Assistant", unknown: "État inconnu",
-  st: {Idle:"En veille",Heating:"Chauffe",Startup:"Démarrage",Init:"Initialisation",Fan:"Ventilation",Cooldown:"Refroidissement",Fault:"Défaut",Unknown:"Inconnu"},
+  st: {Idle:"En veille",Heating:"Chauffe",Startup:"Démarrage",Init:"Initialisation",Fan:"Ventilation",Cooldown:"Refroidissement",Stopping:"Arrêt en cours",Fault:"Défaut",Unknown:"Inconnu"},
   step: v => "Étape " + v + " (inconnue)",
   ph: {Off:"Arrêt",Startup:"Démarrage","Pre-glow":"Préchauffage bougie",Ignition:"Allumage","Flame ramp-up":"Montée de flamme",
    Burning:"Combustion",Cooldown:"Refroidissement","Control pause":"Pause de régulation",Ventilation:"Ventilation",
@@ -64,7 +64,7 @@ const I18N = {
   fNotSeen: "Not seen yet: the board must be online.", fToggle: "Turn frost protection on", fLo: "Start below", fHi: "Stop at",
   fMinus: "minus 0.5 °C", fPlus: "plus 0.5 °C", fFail: "Frost protection: setting not sent.", fPill: "Frost protection on",
   boardDown: "Board unreachable", boardDownWhy: "The board no longer answers Home Assistant", unknown: "Unknown state",
-  st: {Idle:"Standby",Heating:"Heating",Startup:"Starting",Init:"Initialising",Fan:"Fan",Cooldown:"Cooling down",Fault:"Fault",Unknown:"Unknown"},
+  st: {Idle:"Standby",Heating:"Heating",Startup:"Starting",Init:"Initialising",Fan:"Fan",Cooldown:"Cooling down",Stopping:"Stopping",Fault:"Fault",Unknown:"Unknown"},
   step: v => "Step " + v + " (unknown)",
   ph: {Off:"Off",Startup:"Starting","Pre-glow":"Glow plug pre-heat",Ignition:"Ignition","Flame ramp-up":"Flame ramp-up",
    Burning:"Burning",Cooldown:"Cooling down","Control pause":"Control pause",Ventilation:"Fan",
@@ -104,7 +104,7 @@ const I18N = {
   fNotSeen: "Noch nicht gesehen: die Platine muss online sein.", fToggle: "Frostschutz einschalten", fLo: "Einschalten unter", fHi: "Ausschalten bei",
   fMinus: "minus 0,5 °C", fPlus: "plus 0,5 °C", fFail: "Frostschutz: Einstellung nicht gesendet.", fPill: "Frostschutz an",
   boardDown: "Platine nicht erreichbar", boardDownWhy: "Die Platine antwortet Home Assistant nicht mehr", unknown: "Unbekannter Zustand",
-  st: {Idle:"Bereitschaft",Heating:"Heizen",Startup:"Start",Init:"Initialisierung",Fan:"Lüften",Cooldown:"Nachlauf",Fault:"Störung",Unknown:"Unbekannt"},
+  st: {Idle:"Bereitschaft",Heating:"Heizen",Startup:"Start",Init:"Initialisierung",Fan:"Lüften",Cooldown:"Nachlauf",Stopping:"Wird ausgeschaltet",Fault:"Störung",Unknown:"Unbekannt"},
   step: v => "Schritt " + v + " (unbekannt)",
   ph: {Off:"Aus",Startup:"Start","Pre-glow":"Vorglühen",Ignition:"Zündung","Flame ramp-up":"Flammenaufbau",
    Burning:"Verbrennung",Cooldown:"Nachlauf","Control pause":"Regelpause",Ventilation:"Lüften",
@@ -468,7 +468,7 @@ function heater(){
  if (raw === "unavailable") return [t.boardDown,"off",t.boardDownWhy];
  if (!valid(raw)) return [t.unknown,"off",""];
  const k0 = raw.split(" (")[0], k = k0.charAt(0).toUpperCase() + k0.slice(1).toLowerCase();
- const act = {Idle:"off",Heating:"heat",Startup:"heat",Init:"heat",Fan:"fan",Cooldown:"fan",Fault:"off"};
+ const act = {Idle:"off",Heating:"heat",Startup:"heat",Init:"heat",Fan:"fan",Cooldown:"fan",Stopping:"fan",Fault:"off"};
  return [t.st[k] || k, act[k] || "off", ""];
 }
 const phaseTxt = v => t.ph[v] || (/^0x/i.test(v) ? t.step(v) : v);

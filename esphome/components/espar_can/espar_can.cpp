@@ -625,7 +625,8 @@ void EsparCanComponent::parse_0x2C4_(const twai_message_t &msg) {
       (new_state == HEATER_STATE_IDLE)    ? "IDLE"    :
       (new_state == HEATER_STATE_STARTUP) ? "STARTUP" :
       (new_state == HEATER_STATE_FAULT)   ? "FAULT"   :
-      (new_state == HEATER_STATE_INIT)    ? "INIT"    : "UNKNOWN";
+      (new_state == HEATER_STATE_INIT)    ? "INIT"    :
+      (new_state == HEATER_STATE_STOPPING) ? "STOPPING" : "UNKNOWN";
 
     ESP_LOGI(TAG, "Heater state: %s | Burning: %s | Flag0x20: %s | Echo: %u",
       state_str, new_flame ? "ON" : "off", new_flag_0x20 ? "set" : "clear", new_ctr);
