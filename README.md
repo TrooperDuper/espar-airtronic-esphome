@@ -63,7 +63,7 @@ This repository documents everything collected along the way — every raw captu
 ## What's still open
 
 - ⚠️ Tested on Airtronic S3 B2L Gasoline 12V and Airtronic D2 diesel 24V — other variants untested
-- ⚠️ Replace-the-Pro mode: boot sync requires heater power and ESP32 to start together (see [known issues](#known-issues))
+- ⚠️ Replace-the-Pro mode: boot sync — reported on the S3 B2L with the WeAct, not checked on the D2 (see [known issues](#known-issues))
 - ⚠️ Next-to-the-Pro mode: tested on one installation only; a timer written by the ESP32 that starts a run by itself is not proven yet
 - 🔜 The ESP32 as unit 1 with the Pro as unit 2, so that either one can be unplugged
 
@@ -152,7 +152,7 @@ espar-airtronic-esphome/
 
 ## Known issues
 
-- **Boot sync (~20s delay, replace-the-Pro mode):** The ESP32 must restart when heater power is applied to complete the CAN handshake. A relay wired to heater power triggers the restart automatically; expect ~20s before the climate entity becomes active after powering the heater.
+- **Boot sync (~20s delay, replace-the-Pro mode)** — reported on the S3 B2L with the WeAct; not checked on the D2 24 V. Since then the component resends its init burst every 150 ms until the heater answers, which may cover this case [UNCONFIRMED]. Original note: The ESP32 must restart when heater power is applied to complete the CAN handshake. A relay wired to heater power triggers the restart automatically; expect ~20s before the climate entity becomes active after powering the heater.
 - **Heartbeat jitter:** The heater occasionally gaps its 0x625 heartbeat by >5s. The component tolerates up to 10s before declaring a disconnect. Occasional "heartbeat lost" log messages at longer intervals are expected and self-recover.
 
 ---
