@@ -1,0 +1,279 @@
+# =============================================================================
+#  Espar / Eberspächer Airtronic — the ESP32 as CAN control unit 2, next to an
+#  EasyStart Pro (cohabitation). See docs/cohabitation.md.
+#
+#  The Pro stays plugged in and in charge: Home Assistant asks the Pro, the Pro
+#  runs the heater and shows it on its screen.
+#
+#  Setup
+#    1. Pick your board below (packages: board), copy secrets.yaml.example to
+#       secrets.yaml and fill it in. Change name / friendly_name if you like.
+#    2. Wire CAN H / CAN L to the heater's bus, heater off, and flash.
+#    3. Power the Pro off and on: it shows "MISMATCH — OK: Regroup". Confirm, and
+#       keep "control unit" as temperature sensor. Done once.
+#
+#  Never flash while the heater runs: the board goes silent for ~15 s.
+#  Tested on an Airtronic D2 24 V + EasyStart Pro + Waveshare ESP32-S3-RS485-CAN.
+#  Optional Lovelace card (FR / EN / DE): ha-card/espar-heater-card.js
+# =============================================================================
+
+substitutions:
+  name: espar-heater
+  friendly_name: Espar Heater
+  timezone: Europe/Zurich
+
+packages:
+  # Your board (one line):
+  board: !include boards/waveshare-esp32-s3-rs485-can.yaml
+  # board: !include boards/weact-can485.yaml
+
+  # Optional features (remove the line to leave one out):
+  frost_protection: !include packages/frost-protection.yaml
+  wifi_power_save: !include packages/wifi-power-save.yaml
+  # can_log: !include packages/can-log.yaml
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+logger:
+  level: DEBUG
+  logs:
+    sensor: WARN
+    text_sensor: WARN
+    climate: INFO
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+  # No reboot when Home Assistant is away: the Pro is in charge, nothing to gain.
+  reboot_timeout: 0s
+  # Write one of the Pro's timers (the Pro runs it by itself). Used by the card.
+  #   timer 1-3; days: bit 1 Monday ... bit 7 Sunday (254 every day, 62 Mon-Fri);
+  #   mode "heat" or "fan"; setpoint 8-25 °C; duration 10-120 min.
+  actions:
+    - action: write_timer
+      variables:
+        timer: int
+        days: int
+        hour: int
+        minute: int
+        mode: string
+        setpoint: float
+        duration: int
+        active: bool
+      then:
+        - lambda: |-
+            id(espar).coh_set_timer(timer, days, hour, minute, mode == "fan" ? 2 : 1, setpoint, duration, active);
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+# No fallback access point: it would transmit all the time while the vehicle's Wi-Fi
+# is off. Recovery without Wi-Fi = USB cable.
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  reboot_timeout: 0s
+
+# Sets the Pro's clock after a power cut
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: ${timezone}
+
+web_server:
+  port: 80
+
+safe_mode:
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [espar_can]
+  # Without a local copy of this repository:
+  # - source: github://flori4n/espar-airtronic-esphome@main
+  #   components: [espar_can]
+
+espar_can:
+  id: espar
+  name: "Heater"
+  can_tx_pin: ${can_tx_pin}
+  can_rx_pin: ${can_rx_pin}
+  # Never a frame as unit 1: the Pro is on the bus
+  start_in_standby: true
+  # The duration of a request comes from "Run time" below (0 = unlimited, sent as 720 min)
+  max_run_time: 0min
+  visual:
+    min_temperature: 8
+    max_temperature: 35
+    temperature_step:
+      target_temperature: 1
+      current_temperature: 0.1
+  heater_state:
+    name: "Heater state"
+  fault_text:
+    name: "Heater fault"
+  regulating_temperature:
+    name: "Regulating temperature"
+  cohabitation:
+    status:
+      name: "Cohabitation status"
+    remaining_time:
+      name: "Remaining time"
+  easystart_pro:
+    time_id: sntp_time
+    room_temperature:
+      name: "Remote room temperature"
+    setpoint:
+      name: "Remote setpoint"
+    timer_1:
+      name: "Timer 1"
+    timer_2:
+      name: "Timer 2"
+    timer_3:
+      name: "Timer 3"
+    timer_active:
+      name: "Timer active"
+    clock:
+      name: "Remote clock"
+  bus:
+    status:
+      name: "CAN bus"
+    frames_per_second:
+      name: "CAN frames per second"
+    idle_time:
+      name: "CAN idle time"
+  # Read-only questions to the heater (UDS 0x22 / 0x19 on 0x7A0), also while the Pro
+  # is in charge, only while the bus is awake (never wakes it).
+  diagnostics:
+    update_interval: 10s
+    in_standby: true
+    flame_temperature:
+      name: "Flame sensor temperature"
+    flame_detected:
+      name: "Flame"
+    combustion_phase:
+      name: "Combustion phase"
+    supply_voltage:
+      name: "Supply voltage"
+    fault_memory:
+      name: "Fault memory"
+    fuel_pump_frequency:
+      name: "Fuel pump"
+    fuel_rate:
+      name: "Fuel rate"
+    fuel_total:
+      name: "Fuel used (total)"
+    glow_plug:
+      name: "Glow plug"
+    glow_plug_power:
+      name: "Glow plug power"
+    blower_level:
+      name: "Blower"
+    power_demand:
+      name: "Power demand"
+    burn_time:
+      name: "Burn time"
+    intake_temperature:
+      name: "Intake air temperature"
+    control_unit_temperature:
+      name: "Control unit temperature"
+    heater_setpoint:
+      name: "Heater setpoint"
+    heater_temperature:
+      name: "Heater temperature"
+    air_pressure:
+      name: "Air pressure"
+    operating_hours:
+      name: "Operating hours"
+    start_stop_count:
+      name: "Start count"
+    software_version:
+      name: "Heater software version"
+    part_number:
+      name: "Heater part number"
+
+# Duration sent with each request, like the Pro's. "Unlimited" = 720 min, the Pro's longest.
+select:
+  - platform: template
+    id: run_time
+    name: "Run time"
+    icon: mdi:timer-outline
+    optimistic: true
+    restore_value: true
+    initial_option: "Unlimited"
+    options:
+      - "Unlimited"
+      - "30 min"
+      - "1 h"
+      - "1 h 30"
+      - "2 h"
+      - "3 h"
+      - "4 h"
+      - "6 h"
+      - "8 h"
+      - "12 h"
+    on_value:
+      - lambda: |-
+          static const float minutes[] = {0, 30, 60, 90, 120, 180, 240, 360, 480, 720};
+          id(espar).set_max_run_time_minutes(i < sizeof(minutes) / sizeof(minutes[0]) ? minutes[i] : 0);
+
+switch:
+  # The board is control unit 2 next to the Pro. Off = it only listens.
+  - platform: template
+    id: cohabitation
+    name: "Cohabitation"
+    icon: mdi:remote-tv
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    turn_on_action:
+      - lambda: id(espar).set_cohabitation(true);
+    turn_off_action:
+      - lambda: id(espar).set_cohabitation(false);
+  # Diagnostic reads while the Pro is in charge. Switch off while the Pro uses its own
+  # diagnostics (workshop menu) or regroups, so both testers never talk at once.
+  - platform: template
+    name: "Diagnostics while listening"
+    icon: mdi:stethoscope
+    entity_category: config
+    restore_mode: RESTORE_DEFAULT_ON
+    lambda: return id(espar).get_diagnostics_in_standby();
+    turn_on_action:
+      - lambda: id(espar).set_diagnostics_in_standby(true);
+    turn_off_action:
+      - lambda: id(espar).set_diagnostics_in_standby(false);
+  # Keep the bus awake, e.g. while the Pro's workshop menu reads or clears the fault
+  # memory (on a sleeping bus the Pro shows "CAN communication error"). Off after 2 min.
+  - platform: template
+    name: "Keep bus awake (2 min)"
+    icon: mdi:bus-alert
+    entity_category: config
+    lambda: return id(espar).get_keep_awake();
+    turn_on_action:
+      - lambda: id(espar).set_keep_awake(true);
+    turn_off_action:
+      - lambda: id(espar).set_keep_awake(false);
+
+button:
+  # Wake the bus, read every value once, let it sleep again
+  - platform: template
+    name: "Refresh"
+    icon: mdi:refresh
+    on_press:
+      - lambda: id(espar).refresh_once();
+  # Set the Pro's clock now (also done by itself after a power cut)
+  - platform: template
+    name: "Set remote clock"
+    icon: mdi:clock-check-outline
+    on_press:
+      - lambda: id(espar).set_pro_clock_now();
+  - platform: restart
+    name: "Restart"
+
+sensor:
+  - platform: wifi_signal
+    name: "WiFi signal"
+    update_interval: 60s

@@ -58,6 +58,11 @@
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "driver/twai.h"
+#include "esphome/core/preferences.h"
+#ifdef USE_TIME
+#include "esphome/components/time/real_time_clock.h"
+#endif
+#include <string>
 #ifdef USE_OTA_STATE_LISTENER
 #include "esphome/components/ota/ota_backend.h"
 #endif
@@ -232,6 +237,23 @@ class EsparCanComponent : public climate::Climate,
   // memory). Switches itself off after KEEP_AWAKE_MAX_MS. Cohabitation only.
   void set_keep_awake(bool on);
   bool get_keep_awake() const { return keep_awake_; }
+
+  // ── EasyStart Pro: its frames decoded (listen only, see espar_can_pro.cpp) ──────
+  void set_pro_room_sensor(sensor::Sensor *s) { pro_room_sensor_ = s; }
+  void set_pro_setpoint_sensor(sensor::Sensor *s) { pro_setpoint_sensor_ = s; }
+  void set_pro_timer_sensor(uint8_t i, text_sensor::TextSensor *s) { if (i < 3) pro_timer_sensor_[i] = s; }
+  void set_pro_timer_active_sensor(binary_sensor::BinarySensor *s) { pro_timer_active_sensor_ = s; }
+  void set_pro_clock_sensor(text_sensor::TextSensor *s) { pro_clock_sensor_ = s; }
+  void set_regulating_temperature_sensor(sensor::Sensor *s) { regulating_temperature_sensor_ = s; }
+  // The Pro's room temperature was received less than max_age_ms ago (it is only on an awake bus).
+  bool pro_room_fresh(uint32_t max_age_ms) const { return pro_room_ms_ != 0 && (millis() - pro_room_ms_) < max_age_ms; }
+  float get_pro_room_temperature() const { return pro_room_sensor_ ? pro_room_sensor_->state : NAN; }
+#ifdef USE_TIME
+  // With a time source, the Pro's clock is set by itself after a power cut (cohabitation only).
+  void set_time(time::RealTimeClock *t) { time_ = t; }
+#endif
+  // Set the Pro's clock to the time source's time now. False without a valid time.
+  bool set_pro_clock_now();
 
   // ── CAN bus activity: received frames per second and seconds without a frame ──
   void set_bus_status_sensor(text_sensor::TextSensor *s) { bus_status_sensor_ = s; }
@@ -594,6 +616,32 @@ class EsparCanComponent : public climate::Climate,
   void coh_send_settings_();
   void coh_follow_pro_();
   void coh_publish_status_(const char *s);
+
+  // EasyStart Pro decoding (espar_can_pro.cpp)
+  struct ProSaved {
+    uint8_t timer[3][7];
+    uint8_t clock[6];
+    uint8_t valid;       // bits 0-2 timers 1-3, bit 3 clock
+  } __attribute__((packed));
+  ProSaved pro_saved_{};
+  ESPPreferenceObject pro_pref_;
+  sensor::Sensor *pro_room_sensor_{nullptr};
+  sensor::Sensor *pro_setpoint_sensor_{nullptr};
+  sensor::Sensor *regulating_temperature_sensor_{nullptr};
+  text_sensor::TextSensor *pro_timer_sensor_[3]{nullptr, nullptr, nullptr};
+  text_sensor::TextSensor *pro_clock_sensor_{nullptr};
+  binary_sensor::BinarySensor *pro_timer_active_sensor_{nullptr};
+  uint32_t pro_room_ms_{0};
+  uint32_t pro_clock_check_ms_{0};
+#ifdef USE_TIME
+  time::RealTimeClock *time_{nullptr};
+#endif
+  void pro_setup_();
+  void pro_rx_(const twai_message_t &msg);
+  void pro_loop_(uint32_t now);
+  void pro_publish_timer_active_();
+  static std::string pro_timer_text_(const uint8_t *d);
+  static std::string pro_clock_text_(const uint8_t *d);
 
   // ISO-TP reassembly
   uint8_t  diag_buf_[DIAG_BUF_SIZE];

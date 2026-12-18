@@ -28,6 +28,7 @@ static const char *const TAG = "espar_can";
 
 void EsparCanComponent::setup() {
   ESP_LOGCONFIG(TAG, "Initialising Espar CAN controller...");
+  pro_setup_();   // the Pro's timers and clock as last seen (kept in flash)
 
   twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT(can_tx_pin_, can_rx_pin_, TWAI_MODE_NORMAL);
   // The default RX queue (5 frames) overflows on an EasyStart Pro init burst
@@ -92,6 +93,7 @@ void EsparCanComponent::loop() {
   uint32_t now = millis();
 
   // ── Cohabitation (unit 2 next to the Pro): everything is sent from there ─
+  pro_loop_(now);
   if (refresh_on_ && (now - refresh_since_) > REFRESH_MAX_MS) refresh_end_("time out");
   if (keep_awake_ && (now - keep_awake_since_) > KEEP_AWAKE_MAX_MS) set_keep_awake(false);
   if (coh_enabled_) coh_loop_(now);
@@ -383,6 +385,7 @@ void EsparCanComponent::handle_rx_() {
       frame_callback_.call(msg.identifier, msg.extd != 0, msg.data,
                            msg.rtr ? 0 : (msg.data_length_code > 8 ? 8 : msg.data_length_code));
 
+      pro_rx_(msg);   // the Pro's room temperature, setpoint, timers and clock
       coh_rx_(msg);   // cohabitation bookkeeping (also when off: the Pro's last order, clock, timers)
 
       switch (msg.identifier) {

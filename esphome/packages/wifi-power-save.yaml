@@ -1,0 +1,43 @@
+# Wi-Fi power save (optional, for a vehicle): with no network for 2 min the radio is
+# switched off, then on for 20 s once a minute to look for it. The board never reboots
+# because of a lost connection (that changes nothing for the heater: the Pro is in charge).
+# Use it with `wifi: reboot_timeout: 0s` and `api: reboot_timeout: 0s`, and no fallback
+# access point (it would transmit all the time).
+globals:
+  - id: wifi_lost_ms
+    type: uint32_t
+    initial_value: "0"
+
+interval:
+  - interval: 60s
+    then:
+      - if:
+          condition:
+            wifi.connected:
+          then:
+            - lambda: id(wifi_lost_ms) = 0;
+          else:
+            - if:
+                condition:
+                  wifi.enabled:
+                then:
+                  - lambda: |-
+                      if (id(wifi_lost_ms) == 0) id(wifi_lost_ms) = millis();
+                  - if:
+                      condition:
+                        lambda: return millis() - id(wifi_lost_ms) >= 120000;
+                      then:
+                        - logger.log: "Wi-Fi: no network for 2 min, radio off (retry every minute)"
+                        - wifi.disable:
+                else:
+                  - wifi.enable:
+                  - wait_until:
+                      condition:
+                        wifi.connected:
+                      timeout: 20s
+                  - if:
+                      condition:
+                        not:
+                          wifi.connected:
+                      then:
+                        - wifi.disable:

@@ -1,0 +1,18 @@
+# Waveshare ESP32-S3-RS485-CAN (isolated TJA1051, 7–36 V input).
+# Its CAN 120 Ω jumper ships ON: move it to NC (the heater harness is already terminated).
+# Never plug USB and the DC supply at the same time.
+# Notes: docs/hardware/waveshare-esp32-s3-rs485-can/README.md
+substitutions:
+  can_tx_pin: "15"
+  can_rx_pin: "16"
+
+esp32:
+  board: esp32-s3-devkitc-1
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+    # ESP-IDF 6 (default from ESPHome 2026.12) removed the legacy driver/twai.h used by espar_can
+    version: 5.5.6
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG

@@ -57,11 +57,18 @@ Config options (see CONFIG_SCHEMA below):
                       See docs/cohabitation.md.
   bus               — optional CAN activity entities: status ("Actif" / "Dormant"),
                       frames_per_second, idle_time (s without a received frame).
+  easystart_pro     — optional entities read from the EasyStart Pro's frames (listen
+                      only): room_temperature, setpoint, timer_1..timer_3 (text, e.g.
+                      "Mon-Fri 07:00, heat 19.0 C, 30 min, off"), timer_active, clock.
+                      Timers and clock are kept in flash. time_id: the Pro's clock is
+                      set by itself after a power cut (cohabitation only).
+  regulating_temperature — the temperature the heater regulates on (0x2C4 D5-D6).
 """
 
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.components import climate, sensor, binary_sensor, text_sensor, ota
+from esphome.components import time as time_
 from esphome.const import (
     CONF_ID,
     CONF_UPDATE_INTERVAL,
@@ -123,6 +130,14 @@ CONF_REMAINING_TIME             = "remaining_time"
 CONF_BUS                        = "bus"
 CONF_FRAMES_PER_SECOND          = "frames_per_second"
 CONF_IDLE_TIME                  = "idle_time"
+CONF_EASYSTART_PRO              = "easystart_pro"
+CONF_ROOM_TEMPERATURE           = "room_temperature"
+CONF_SETPOINT                   = "setpoint"
+CONF_TIMER_ACTIVE               = "timer_active"
+CONF_CLOCK                      = "clock"
+CONF_TIME_ID                    = "time_id"
+CONF_REGULATING_TEMPERATURE     = "regulating_temperature"
+PRO_TIMER_KEYS                  = ("timer_1", "timer_2", "timer_3")
 
 # ── Removed options ───────────────────────────────────────────────────────
 # The component no longer switches the heater on and off (#9): the heater gets the
@@ -264,6 +279,17 @@ COHABITATION_SCHEMA = cv.Schema(
     }
 )
 
+EASYSTART_PRO_SCHEMA = cv.Schema(
+    {
+        cv.Optional(CONF_ROOM_TEMPERATURE): _temperature(icon="mdi:home-thermometer"),
+        cv.Optional(CONF_SETPOINT): _temperature(icon="mdi:thermostat"),
+        **{cv.Optional(k): text_sensor.text_sensor_schema(icon="mdi:timer-outline") for k in PRO_TIMER_KEYS},
+        cv.Optional(CONF_TIMER_ACTIVE): binary_sensor.binary_sensor_schema(icon="mdi:timer-alert-outline"),
+        cv.Optional(CONF_CLOCK): text_sensor.text_sensor_schema(icon="mdi:clock-outline"),
+        cv.Optional(CONF_TIME_ID): cv.use_id(time_.RealTimeClock),
+    }
+)
+
 BUS_SCHEMA = cv.Schema(
     {
         cv.Optional(CONF_STATUS): text_sensor.text_sensor_schema(
@@ -324,6 +350,8 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_START_IN_STANDBY, default=False): cv.boolean,
             cv.Optional(CONF_COHABITATION): COHABITATION_SCHEMA,
             cv.Optional(CONF_BUS): BUS_SCHEMA,
+            cv.Optional(CONF_EASYSTART_PRO): EASYSTART_PRO_SCHEMA,
+            cv.Optional(CONF_REGULATING_TEMPERATURE): _temperature(),
             **{cv.Optional(k): cv.invalid(f"{k}: {_REMOVED}") for k in REMOVED_OPTIONS},
             # Optional entity outputs
             cv.Optional(CONF_HEATER_STATE):     text_sensor.text_sensor_schema(),
@@ -368,6 +396,22 @@ async def to_code(config):
         cg.add(var.set_bus_frames_per_second_sensor(await sensor.new_sensor(bus[CONF_FRAMES_PER_SECOND])))
     if CONF_IDLE_TIME in bus:
         cg.add(var.set_bus_idle_seconds_sensor(await sensor.new_sensor(bus[CONF_IDLE_TIME])))
+    pro = config.get(CONF_EASYSTART_PRO, {})
+    if CONF_ROOM_TEMPERATURE in pro:
+        cg.add(var.set_pro_room_sensor(await sensor.new_sensor(pro[CONF_ROOM_TEMPERATURE])))
+    if CONF_SETPOINT in pro:
+        cg.add(var.set_pro_setpoint_sensor(await sensor.new_sensor(pro[CONF_SETPOINT])))
+    for i, key in enumerate(PRO_TIMER_KEYS):
+        if key in pro:
+            cg.add(var.set_pro_timer_sensor(i, await text_sensor.new_text_sensor(pro[key])))
+    if CONF_TIMER_ACTIVE in pro:
+        cg.add(var.set_pro_timer_active_sensor(await binary_sensor.new_binary_sensor(pro[CONF_TIMER_ACTIVE])))
+    if CONF_CLOCK in pro:
+        cg.add(var.set_pro_clock_sensor(await text_sensor.new_text_sensor(pro[CONF_CLOCK])))
+    if CONF_TIME_ID in pro:
+        cg.add(var.set_time(await cg.get_variable(pro[CONF_TIME_ID])))
+    if CONF_REGULATING_TEMPERATURE in config:
+        cg.add(var.set_regulating_temperature_sensor(await sensor.new_sensor(config[CONF_REGULATING_TEMPERATURE])))
     if config[CONF_OTA_SAFE_STOP]:
         ota.request_ota_state_listeners()  # compiled in only when an ota: block exists
 

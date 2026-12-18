@@ -103,18 +103,20 @@ Full protocol, frame layouts, regroup and timers: **[docs/cohabitation.md](docs/
 
 ## Use it
 
-1. **Hardware:** Waveshare ESP32-S3-RS485-CAN, powered from 12 V or 24 V. Move its CAN 120 Ω jumper to
-   **NC**. Connect CAN H / CAN L to the bus, heater off. On the S2/M2 harness: -XB6/1, blue/red = CAN H,
+1. **Hardware:** Waveshare ESP32-S3-RS485-CAN (tested), powered from 12 V or 24 V, or a WeAct CAN485
+   (compiles, not tested next to a Pro). Move the Waveshare's CAN 120 Ω jumper to **NC**. Connect CAN H / CAN L to the bus, heater off. On the S2/M2 harness: -XB6/1, blue/red = CAN H,
    blue/black = CAN L. Never plug USB and the DC supply at the same time.
    Details: [docs/hardware/waveshare-esp32-s3-rs485-can/](docs/hardware/waveshare-esp32-s3-rs485-can/README.md).
-2. **Firmware:** [`esphome/espar-van-waveshare-s3.yaml`](esphome/espar-van-waveshare-s3.yaml) (my van's
-   firmware; entity names in French). Copy `esphome/secrets.yaml.example` to `secrets.yaml`, change
-   `name` / `friendly_name` at the top, and flash. ESPHome 2026.12+ uses ESP-IDF 6, which dropped the CAN
-   driver the component uses: the config pins ESP-IDF 5.5.6.
+2. **Firmware:** [`esphome/espar-heater-cohabitation.yaml`](esphome/espar-heater-cohabitation.yaml). Pick
+   your board at the top (`boards/`), keep or remove the optional parts (`packages/`: frost protection,
+   Wi-Fi power save, CAN log), copy `esphome/secrets.yaml.example` to `secrets.yaml`, and flash.
+   ESPHome 2026.12+ uses ESP-IDF 6, which dropped the CAN driver the component uses: the Waveshare
+   board file pins ESP-IDF 5.5.6.
 3. **Register the ESP32 once:** power the Pro off and on. It shows **MISMATCH — OK: Regroup**: confirm, and
    keep *control unit* as temperature sensor.
-4. In Home Assistant: a thermostat (off / heat / fan), the run duration, the Pro's timers and clock,
-   diagnostics, and an optional frost protection.
+4. In Home Assistant: a thermostat (off / heat / fan), the run time, the Pro's room temperature, timers
+   and clock (set by itself after a power cut), diagnostics, and an optional frost protection.
+   Optional card (FR / EN / DE): [`ha-card/`](ha-card/README.md).
 
 **Never flash while the heater runs**: the board goes silent for ~15 s and the heater stopped mid-run.
 Never write over UDS. Read the rules in [docs/cohabitation.md](docs/cohabitation.md) before changing
@@ -127,8 +129,9 @@ anything that is sent on the bus.
 | Path | What |
 |---|---|
 | `docs/cohabitation.md` | the ESP32 as control unit 2: protocol, rules, setup, what was tried |
-| `esphome/espar-van-waveshare-s3.yaml` | firmware next to the Pro (Waveshare) |
-| `esphome/components/espar_can/` | the component (`espar_can_coh.cpp` = unit 2) |
+| `esphome/espar-heater-cohabitation.yaml` | firmware next to the Pro, with `boards/` and optional `packages/` |
+| `esphome/components/espar_can/` | the component (`espar_can_coh.cpp` = unit 2, `espar_can_pro.cpp` = the Pro's frames decoded) |
+| `ha-card/` | Home Assistant card |
 | `captures/d2-24v-easystart-pro/` | D2 24 V captures: wake-up, fan, heat, Pro init burst |
 | `docs/hardware/waveshare-esp32-s3-rs485-can/` | board and wiring notes |
 | `esphome/espar-heater-waveshare-s3.yaml` | Waveshare board replacing the Pro (Pro unplugged) |
