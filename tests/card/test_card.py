@@ -136,6 +136,6 @@ def test_timer_is_written_with_the_firmware_action(tmp_path):
 def test_card_matches_the_firmware_texts(tmp_path):
     """The card reads texts the firmware writes: every heater state must have a label."""
     for state, label in [("HEATING", "Heating"), ("STARTUP", "Starting"), ("FAN", "Fan"), ("COOLDOWN", "Cooling down"),
-                         ("INIT", "Initialising"), ("FAULT", "Fault")]:
+                         ("INIT", "Initialising"), ("WAKING", "Waking up"), ("FAULT", "Fault")]:
         text, _ = run_card(tmp_path, states(sensor__heater_state=state))
         assert label in text, f"{state} is shown without its label"

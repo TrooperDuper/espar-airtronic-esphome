@@ -70,12 +70,13 @@ def test_heater_state_text(bench, d1, text):
     assert r.last("heater_state") == text
 
 
-def test_wake_up_frame_is_not_shown_as_unknown(bench):
-    """The heater's first frame after a wake-up has D1 = 00: never "UNKNOWN" in Home Assistant."""
+def test_wake_up_frame_is_named(bench):
+    """The heater's first frame after a wake-up has D1 = 00: "WAKING", not "UNKNOWN"."""
     b = bench(cohab=0, diag_standby=0)
-    b.frame(3000, 0x2C4, "00 00 00 00 FE FF 00 00")
-    b.heater(3200, 5000)
-    assert b.run(5000).values("heater_state") == ["IDLE"]
+    b.heater(3000, 5000)                                  # idle, then the bus falls asleep
+    b.frame(60_000, 0x2C4, "00 00 00 00 FE FF 00 00")     # wake-up: first frame
+    b.heater(60_200, 62_000)
+    assert b.run(62_000).values("heater_state") == ["IDLE", "WAKING", "IDLE"]
 
 
 @pytest.mark.parametrize("name", CAPTURE_FILES)
