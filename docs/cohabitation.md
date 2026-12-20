@@ -11,8 +11,9 @@ The EasyStart system accepts two control units on one CAN bus (Eberspächer: "Pr
 `espar_can` component can be that **unit 2**: the Pro stays plugged in and in charge, Home
 Assistant asks the Pro, and the Pro runs the heater and shows it on its screen.
 
-Firmware: [`esphome/espar-van-waveshare-s3.yaml`](../esphome/espar-van-waveshare-s3.yaml).
-Code: [`espar_can_coh.cpp`](../esphome/components/espar_can/espar_can_coh.cpp).
+Firmware: [`esphome/espar-heater-cohabitation.yaml`](../esphome/espar-heater-cohabitation.yaml).
+Code: [`espar_can_coh.cpp`](../esphome/components/espar_can/espar_can_coh.cpp) (unit 2),
+[`espar_can_pro.cpp`](../esphome/components/espar_can/espar_can_pro.cpp) (the Pro's frames decoded).
 
 ## What works
 

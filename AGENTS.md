@@ -17,10 +17,11 @@ heaters over CAN (500 kbps, 11-bit IDs), plus reverse-engineering notes, capture
 
 | Path | What |
 |---|---|
-| `esphome/components/espar_can/` | the component: `espar_can.cpp/.h` (Pro emulation, diagnostics), `espar_can_coh.cpp` (cohabitation), `__init__.py` (YAML schema) |
+| `esphome/components/espar_can/` | the component: `espar_can.cpp/.h` (Pro emulation, diagnostics), `espar_can_coh.cpp` (cohabitation), `espar_can_pro.cpp` (the Pro's frames decoded, listen only), `__init__.py` (YAML schema) |
 | `esphome/espar-heater.yaml`, `espar-heater-full.yaml` | upstream configs (WeAct board, component replaces the Pro) |
 | `esphome/espar-heater-waveshare-s3.yaml` | Waveshare board, component replaces the Pro (Pro unplugged) |
-| `esphome/espar-van-waveshare-s3.yaml` + `pro_settings.h` | Waveshare board, Pro kept: cohabitation (control unit 2) |
+| `esphome/espar-heater-cohabitation.yaml` + `boards/` + `packages/` | Pro kept: cohabitation (control unit 2); board, network and options chosen at the top |
+| `ha-card/` | Home Assistant card for the cohabitation config |
 | `esphome/espar-capture-waveshare-s3.yaml` | listen-only capture firmware (hardware LISTENONLY, sends nothing) |
 | `docs/` | protocol, UDS diagnostics, fault codes, cohabitation, hardware |
 | `captures/` | raw CAN captures (SavvyCAN CSV) |
@@ -33,8 +34,8 @@ ESPHome in a container (no local Python environment needed):
 ```bash
 cd esphome
 alias esphome='podman run --rm -it --network host -v "$PWD":/config:Z -v "$PWD/../../.esphome-cache":/cache:Z ghcr.io/esphome/esphome:stable'
-esphome config espar-van-waveshare-s3.yaml    # schema check
-esphome compile espar-van-waveshare-s3.yaml   # full build
+esphome config espar-heater-cohabitation.yaml    # schema check
+esphome compile espar-heater-cohabitation.yaml   # full build
 ```
 
 `secrets.yaml` is not in git: copy `secrets.yaml.example`. Compile every config you touched

@@ -216,7 +216,7 @@ The `Espar CAN Standby` switch (defined in `espar-heater.yaml`) suspends all out
 
 ### Keeping the EasyStart Pro: cohabitation (control unit 2)
 
-Instead of replacing the Pro, the node can join the bus as the **second control unit** the EasyStart system allows. HA then asks the Pro, which runs the heater and shows it on its screen; the Pro's own buttons keep working. Tested on an Airtronic D2 24 V only. Protocol, setup (one regroup on the Pro) and the tests behind it: [docs/cohabitation.md](../docs/cohabitation.md). Example: [`espar-van-waveshare-s3.yaml`](espar-van-waveshare-s3.yaml).
+Instead of replacing the Pro, the node can join the bus as the **second control unit** the EasyStart system allows. HA then asks the Pro, which runs the heater and shows it on its screen; the Pro's own buttons keep working. Tested on an Airtronic D2 24 V only. Protocol, setup (a regroup on the Pro, again after each power cut of the Pro) and the tests behind it: [docs/cohabitation.md](../docs/cohabitation.md). Ready-made config: [`espar-heater-cohabitation.yaml`](espar-heater-cohabitation.yaml) (board, network and options chosen at the top).
 
 ```yaml
 espar_can:

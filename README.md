@@ -29,80 +29,14 @@ component, with the ESP32 **replacing** the Pro. Everything below was found on o
 
 ## What I found
 
-### 1. The D2 24 V speaks the same CAN protocol as the S3 B2L
-Same IDs, same encodings, 500 kbps, no unknown ID ([captures](captures/d2-24v-easystart-pro/README.md)).
-One difference: `0x2C6` = `50 00 7C 01` here (`32 00 7C 01` on the S3). It looks like the setpoint range
-the heater accepts: 8.0–38.0 °C here, exactly what this Pro offers [HYPOTHESIS].
+- The D2 24 V speaks the same CAN protocol as the S3 B2L: with the Pro unplugged, the component runs it as it is.
+- With the Pro plugged in, the ESP32 works as **control unit 2** (the Pro's IDs + `0x9C`): fan, heat with
+  setpoint and run time, stop, the Pro's clock and timers. The Pro stays in charge and shows everything.
+- **Known limit:** when the Pro loses power, it loses the pairing (MISMATCH, regroup again by hand).
+  Next step: the ESP32 as unit 1, the Pro as unit 2, so that a power cut re-pairs by itself; the room
+  temperature from the Pro as unit 2 is not read yet. [UNCONFIRMED]
 
-### 2. With the Pro unplugged, the component runs the D2 as it is
-Fan, heat, off, the 240 s after-run and read-only diagnostics all worked, with no fault stored.
-
-### 3. With the Pro plugged in, a "second Pro" on the same IDs does not work
-An ESP32 sending on the Pro's own IDs (`0x60D`, `0x54`–`0x57`), cloned identity or not: the Pro wakes up
-(screen dark) and sends Off; Off wins and the heater ignores the ESP32. Fan frames on nearby IDs
-(`0x50`–`0x53`, `0x58`–`0x5B`) get no reaction either.
-
-### 4. Control unit 2 uses the Pro's IDs shifted by +0x9C
-Found by making the real Pro start as unit 2: a node posing as unit 1 with a lower identity took unit 1,
-and the Pro then sent everything on its unit-2 IDs.
-
-| Unit 1 (Pro) | Unit 2 | Content |
-|---|---|---|
-| `0x60D` | `0x613` | network management (keeps the bus awake) |
-| `0x54`–`0x57` | `0xF0`–`0xF3` | order: mode, setpoint, room temperature |
-| `0x5D` | `0xF9` | request / event |
-| `0x5E` | `0xFA` | countdown of a run |
-| `0x67`–`0x69` | `0x103`–`0x105` | timers 1–3 |
-| `0x10A` | `0x10B` | clock |
-
-**A unit ignores its own IDs.** That is why everything sent on `0x54` or `0x60D` was ignored, and why the
-same data on the unit-2 IDs is taken at once.
-
-### 5. With that, the ESP32 works next to the Pro
-
-| What | Result |
-|---|---|
-| Fan on / off | the Pro shows it and runs it within 0.5 s |
-| Heat with setpoint and duration | 19–30 °C, 30–720 min (720 = "infinite" on the Pro); setpoint changes during a run taken |
-| Stop | normal cooldown |
-| The Pro's clock | taken at once (set again by the ESP32 after a power cut) |
-| The Pro's 3 timers | written into the Pro (checked in its menu) |
-| Pro power cut | **pairing lost**: MISMATCH, confirm the regroup again by hand (see below) |
-| Diagnostics | read-only UDS while the Pro runs the heater, no error on the Pro |
-
-### 6. Three rules, each learned the hard way
-1. **The ESP32 repeats the Pro's order on `0xF0`** whenever it is not asking for something. Two different
-   orders on the bus made the heater start and stop over and over (fuel pump clicking).
-2. **`0xF0` carries the Pro's room temperature.** Without it, a run asked by the ESP32 ran as
-   "Emergency run" (the heater regulated on its own sensor).
-3. **Nothing on `0xF0` before the Pro's `0x54` has been heard** after a wake-up or a reboot.
-
-### 7. A request carries a counter
-`0xF9` / `0x5D` byte 1 = `(counter << 2) | state`, counter 1 → 2 → 3 → 1. A request with the same counter
-as the last one is ignored: that is why a second setpoint change seemed to do nothing.
-
-### 8. Smaller findings
-- The bus **sleeps** when nobody uses the Pro; any frame wakes the Pro (screen off) and the heater.
-- Node numbers: `0x600 + node`. Numbers `0x20`–`0x2F` on the bus move the heater to "heater 2" (`0x626`,
-  status on `0x2CE`–`0x2D0`); many numbers in `0x01`–`0x1F` at once make the heater store **P000342**
-  ("too many control units").
-- The Waveshare board ships with its **CAN 120 Ω jumper ON**: 40 Ω on the bus until it is moved to NC.
-- The -XB6/1 diagnostic cap only holds 9.2 kΩ: removing it changes nothing on the bus.
-
-Full protocol, frame layouts, regroup and timers: **[docs/cohabitation.md](docs/cohabitation.md)**.
-
----
-
-## Not proven yet
-
-- A timer written by the ESP32 that starts a run by itself.
-- Any other heater, remote or installation than the one above.
-- **Next step: the ESP32 as unit 1, the Pro as unit 2.** Today, when the Pro loses power it loses the
-  pairing: it shows MISMATCH and the regroup must be confirmed again by hand, every time we tried. With
-  the ESP32 as unit 1, a power cut would re-pair by itself, with nothing to do. Swapping the roles already
-  worked (13/12), but unit 1 must send the room temperature: without one the heater went into "Emergency
-  run". Reading the Pro's sensor when the Pro is unit 2 is not done yet (analysis to come). It may become
-  a choice in the firmware (ESP32 as unit 1 or 2). [UNCONFIRMED]
+Everything, with the rules learned the hard way: [docs/d2-24v.md](docs/d2-24v.md).
 
 ---
 
@@ -134,6 +68,7 @@ anything that is sent on the bus.
 
 | Path | What |
 |---|---|
+| `docs/d2-24v.md` | everything found on the D2 24 V, what is not proven yet |
 | `docs/cohabitation.md` | the ESP32 as control unit 2: protocol, rules, setup, what was tried |
 | `esphome/espar-heater-cohabitation.yaml` | firmware next to the Pro, with `boards/` and optional `packages/` |
 | `esphome/components/espar_can/` | the component (`espar_can_coh.cpp` = unit 2, `espar_can_pro.cpp` = the Pro's frames decoded) |
