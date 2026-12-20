@@ -73,6 +73,7 @@ anything that is sent on the bus.
 | `esphome/espar-heater-cohabitation.yaml` | firmware next to the Pro, with `boards/` and optional `packages/` |
 | `esphome/components/espar_can/` | the component (`espar_can_coh.cpp` = unit 2, `espar_can_pro.cpp` = the Pro's frames decoded) |
 | `ha-card/` | Home Assistant card |
+| `tests/` | tests without hardware: the firmware on the PC next to a scripted Pro ([how](tests/firmware/README.md)), the card in a headless Chrome |
 | `captures/d2-24v-easystart-pro/` | D2 24 V captures: wake-up, fan, heat, Pro init burst |
 | `docs/hardware/waveshare-esp32-s3-rs485-can/` | board and wiring notes |
 | `esphome/espar-heater-waveshare-s3.yaml` | Waveshare board replacing the Pro (Pro unplugged) |

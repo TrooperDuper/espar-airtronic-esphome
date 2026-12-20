@@ -625,17 +625,18 @@ void EsparCanComponent::parse_0x2C4_(const twai_message_t &msg) {
       (new_state == HEATER_STATE_IDLE)    ? "IDLE"    :
       (new_state == HEATER_STATE_STARTUP) ? "STARTUP" :
       (new_state == HEATER_STATE_FAULT)   ? "FAULT"   :
-      (new_state == HEATER_STATE_INIT)    ? "INIT"    :
-      (new_state == HEATER_STATE_STOPPING) ? "STOPPING" : "UNKNOWN";
+      (new_state == HEATER_STATE_INIT)    ? "INIT"    : "UNKNOWN";
 
     ESP_LOGI(TAG, "Heater state: %s | Burning: %s | Flag0x20: %s | Echo: %u",
       state_str, new_flame ? "ON" : "off", new_flag_0x20 ? "set" : "clear", new_ctr);
-    if (strcmp(state_str, "UNKNOWN") == 0) {
+    if (strcmp(state_str, "UNKNOWN") == 0 && new_state != HEATER_STATE_WAKING) {
       ESP_LOGW(TAG, "Unmapped 0x2C4 state — raw D1-D4: %02X %02X %02X %02X",
                msg.data[0], msg.data[1], msg.data[2], msg.data[3]);
     }
 
-    if (heater_state_sensor_) heater_state_sensor_->publish_state(state_str);
+    // D1 = 0x00 is the heater's first frame after it wakes (one frame, D5-D6 = FE FF, seen at
+    // every wake-up of an Airtronic D2 24 V): not a state worth showing, the next frame has it.
+    if (heater_state_sensor_ && new_state != HEATER_STATE_WAKING) heater_state_sensor_->publish_state(state_str);
     if (flame_sensor_)         flame_sensor_->publish_state(new_flame);
     if (flag_0x20_sensor_)     flag_0x20_sensor_->publish_state(new_flag_0x20);
   }

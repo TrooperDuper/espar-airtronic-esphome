@@ -38,6 +38,14 @@ esphome config espar-heater-cohabitation.yaml    # schema check
 esphome compile espar-heater-cohabitation.yaml   # full build
 ```
 
+Tests without hardware (firmware on the PC next to a scripted Pro, card in a headless Chrome):
+
+```bash
+pytest tests tools/tests     # needs g++; run them before every commit that touches the component or the card
+```
+
+A change in what is **sent on the bus** needs new expected frames in `tests/firmware/` and a test on a heater.
+
 `secrets.yaml` is not in git: copy `secrets.yaml.example`. Compile every config you touched
 (`docker` works the same as `podman`). Tool tests: `python3 -m unittest discover tools/tests`.
 

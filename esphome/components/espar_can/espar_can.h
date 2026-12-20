@@ -72,6 +72,7 @@ namespace esphome {
 namespace espar_can {
 
 // ── Heater 0x2C4 D1 state bytes ─────────────────────────────────────────
+static constexpr uint8_t HEATER_STATE_WAKING  = 0x00;   // first frame after a wake-up
 static constexpr uint8_t HEATER_STATE_STARTUP = 0x02;
 static constexpr uint8_t HEATER_STATE_IDLE    = 0x03;
 static constexpr uint8_t HEATER_STATE_INIT    = 0x08;   // brief transition (1-2 frames)
