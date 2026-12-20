@@ -67,7 +67,7 @@ same data on the unit-2 IDs is taken at once.
 | Stop | normal cooldown |
 | The Pro's clock | taken at once (set again by the ESP32 after a power cut) |
 | The Pro's 3 timers | written into the Pro (checked in its menu) |
-| Pro power cycle | no MISMATCH; the bus still falls asleep |
+| Pro power cut | **pairing lost**: MISMATCH, confirm the regroup again by hand (see below) |
 | Diagnostics | read-only UDS while the Pro runs the heater, no error on the Pro |
 
 ### 6. Three rules, each learned the hard way
@@ -97,7 +97,12 @@ Full protocol, frame layouts, regroup and timers: **[docs/cohabitation.md](docs/
 
 - A timer written by the ESP32 that starts a run by itself.
 - Any other heater, remote or installation than the one above.
-- The ESP32 as **unit 1** with the Pro as unit 2, so that either one can be unplugged (next step).
+- **Next step: the ESP32 as unit 1, the Pro as unit 2.** Today, when the Pro loses power it loses the
+  pairing: it shows MISMATCH and the regroup must be confirmed again by hand, every time we tried. With
+  the ESP32 as unit 1, a power cut would re-pair by itself, with nothing to do. Swapping the roles already
+  worked (13/12), but unit 1 must send the room temperature: without one the heater went into "Emergency
+  run". Reading the Pro's sensor when the Pro is unit 2 is not done yet (analysis to come). It may become
+  a choice in the firmware (ESP32 as unit 1 or 2). [UNCONFIRMED]
 
 ---
 
@@ -108,12 +113,13 @@ Full protocol, frame layouts, regroup and timers: **[docs/cohabitation.md](docs/
    blue/black = CAN L. Never plug USB and the DC supply at the same time.
    Details: [docs/hardware/waveshare-esp32-s3-rs485-can/](docs/hardware/waveshare-esp32-s3-rs485-can/README.md).
 2. **Firmware:** [`esphome/espar-heater-cohabitation.yaml`](esphome/espar-heater-cohabitation.yaml). Pick
-   your board at the top (`boards/`), keep or remove the optional parts (`packages/`: frost protection,
+   your board (`boards/`) and your network (Wi-Fi or Ethernet) at the top, keep or remove the optional parts (`packages/`: frost protection,
    Wi-Fi power save, CAN log), copy `esphome/secrets.yaml.example` to `secrets.yaml`, and flash.
    ESPHome 2026.12+ uses ESP-IDF 6, which dropped the CAN driver the component uses: the Waveshare
    board file pins ESP-IDF 5.5.6.
-3. **Register the ESP32 once:** power the Pro off and on. It shows **MISMATCH — OK: Regroup**: confirm, and
-   keep *control unit* as temperature sensor.
+3. **Register the ESP32:** power the Pro off and on. It shows **MISMATCH — OK: Regroup**: confirm, and
+   keep *control unit* as temperature sensor. **To do again after every power cut of the Pro** (known
+   limit, see *Not proven yet*).
 4. In Home Assistant: a thermostat (off / heat / fan), the run time, the Pro's room temperature, timers
    and clock (set by itself after a power cut), diagnostics, and an optional frost protection.
    Optional card (FR / EN / DE): [`ha-card/`](ha-card/README.md).

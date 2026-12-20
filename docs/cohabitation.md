@@ -23,14 +23,15 @@ Code: [`espar_can_coh.cpp`](../esphome/components/espar_can/espar_can_coh.cpp).
 | Stop | request on `0xF9` | heat and fan stopped; normal cooldown |
 | Clock | `0x10B` | the Pro takes the time at once |
 | Timer 1–3 | `0x103`–`0x105` | written into the Pro (checked in its menu) |
-| Pro restart, bus sleep | roll-call answer | no MISMATCH after a Pro power cycle; the bus still falls asleep |
+| Bus sleep | roll-call answer | the bus still falls asleep |
+| Pro power cut | — | **pairing lost every time**: MISMATCH, regroup again by hand |
 | Diagnostics | UDS read-only on `0x7A0` | read while the Pro runs the heater, no error on the Pro |
 
 Not proven yet: an **active** timer written by the node that starts a run by itself (tried once,
 before the rule "0xF0 repeats the Pro" existed: the Pro started the timer, the heater did not —
 very probably because the node's `0xF0` still said Off).
 
-## One-time setup (registering the node)
+## Setup (registering the node)
 
 1. Flash the firmware with cohabitation on and let it run.
 2. Power-cycle the Pro (or wait): it shows **MISMATCH — OK: Regroup** (code P001701, "change
@@ -41,6 +42,12 @@ very probably because the node's `0xF0` still said Off).
 To remove the node: switch cohabitation off, power-cycle the Pro, confirm the MISMATCH.
 A silent unit 2 also gives MISMATCH at the Pro's next power-up, so the node answers the roll
 call by itself.
+
+**Known limit:** when the Pro loses power, it loses the pairing (MISMATCH, regroup again by hand),
+every time we tried. Next step: the node as unit 1 and the Pro as unit 2, so that a power cut
+re-pairs by itself. Swapping the roles worked on 13/12; what is missing is the room temperature:
+unit 1 must send one (without it the heater went into "Emergency run"), and reading the Pro's
+sensor when the Pro is unit 2 is not done yet. [UNCONFIRMED]
 
 ## CAN network management (NM)
 

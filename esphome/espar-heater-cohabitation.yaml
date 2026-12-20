@@ -10,7 +10,8 @@
 #       secrets.yaml and fill it in. Change name / friendly_name if you like.
 #    2. Wire CAN H / CAN L to the heater's bus, heater off, and flash.
 #    3. Power the Pro off and on: it shows "MISMATCH — OK: Regroup". Confirm, and
-#       keep "control unit" as temperature sensor. Done once.
+#       keep "control unit" as temperature sensor.
+#       Known limit: after every power cut of the Pro, confirm the regroup again.
 #
 #  Never flash while the heater runs: the board goes silent for ~15 s.
 #  Tested on an Airtronic D2 24 V + EasyStart Pro + Waveshare ESP32-S3-RS485-CAN.
@@ -27,9 +28,13 @@ packages:
   board: !include boards/waveshare-esp32-s3-rs485-can.yaml
   # board: !include boards/weact-can485.yaml
 
+  # Your network (one line):
+  network: !include packages/network-wifi.yaml
+  # network: !include packages/network-ethernet.yaml
+
   # Optional features (remove the line to leave one out):
   frost_protection: !include packages/frost-protection.yaml
-  wifi_power_save: !include packages/wifi-power-save.yaml
+  wifi_power_save: !include packages/wifi-power-save.yaml   # Wi-Fi only
   # can_log: !include packages/can-log.yaml
 
 esphome:
@@ -69,13 +74,6 @@ api:
 ota:
   - platform: esphome
     password: !secret ota_password
-
-# No fallback access point: it would transmit all the time while the vehicle's Wi-Fi
-# is off. Recovery without Wi-Fi = USB cable.
-wifi:
-  ssid: !secret wifi_ssid
-  password: !secret wifi_password
-  reboot_timeout: 0s
 
 # Sets the Pro's clock after a power cut
 time:
@@ -272,8 +270,3 @@ button:
       - lambda: id(espar).set_pro_clock_now();
   - platform: restart
     name: "Restart"
-
-sensor:
-  - platform: wifi_signal
-    name: "WiFi signal"
-    update_interval: 60s

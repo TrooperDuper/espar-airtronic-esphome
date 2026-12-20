@@ -784,11 +784,6 @@ class EsparHeaterCard extends HTMLElement {
  set hass(h){
   this._hass = h;
   if (!this._ui){
-   if (!document.getElementById("cvc-fonts")){
-    const l = document.createElement("link"); l.id = "cvc-fonts"; l.rel = "stylesheet";
-    l.href = "https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap";
-    document.head.appendChild(l);
-   }
    const root = this.attachShadow({mode: "open"});
    const lang = pickLang(h, this._cfg);
    const tt = {...I18N[lang], ...(this._cfg.title ? {title: this._cfg.title} : {})};

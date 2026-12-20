@@ -1,0 +1,11 @@
+# Wi-Fi. No fallback access point: it would transmit all the time while the vehicle's
+# Wi-Fi is off. Recovery without Wi-Fi = USB cable.
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  reboot_timeout: 0s
+
+sensor:
+  - platform: wifi_signal
+    name: "WiFi signal"
+    update_interval: 60s
