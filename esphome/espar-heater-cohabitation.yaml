@@ -137,6 +137,11 @@ espar_can:
       name: "Timer active"
     clock:
       name: "Remote clock"
+    # Raw frames of the Pro (hex), for reverse engineering: how it codes a run
+    event_frame:
+      name: "Remote event frame"
+    countdown_frame:
+      name: "Remote countdown frame"
   bus:
     status:
       name: "CAN bus"

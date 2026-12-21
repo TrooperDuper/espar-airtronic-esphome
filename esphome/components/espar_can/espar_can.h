@@ -245,6 +245,9 @@ class EsparCanComponent : public climate::Climate,
   void set_pro_timer_sensor(uint8_t i, text_sensor::TextSensor *s) { if (i < 3) pro_timer_sensor_[i] = s; }
   void set_pro_timer_active_sensor(binary_sensor::BinarySensor *s) { pro_timer_active_sensor_ = s; }
   void set_pro_clock_sensor(text_sensor::TextSensor *s) { pro_clock_sensor_ = s; }
+  // The Pro's last event (0x5D) and countdown (0x5E) frames as hex text, for reverse engineering.
+  void set_pro_event_frame_sensor(text_sensor::TextSensor *s) { pro_event_frame_sensor_ = s; }
+  void set_pro_countdown_frame_sensor(text_sensor::TextSensor *s) { pro_countdown_frame_sensor_ = s; }
   void set_regulating_temperature_sensor(sensor::Sensor *s) { regulating_temperature_sensor_ = s; }
   // The Pro's room temperature was received less than max_age_ms ago (it is only on an awake bus).
   bool pro_room_fresh(uint32_t max_age_ms) const { return pro_room_ms_ != 0 && (millis() - pro_room_ms_) < max_age_ms; }
@@ -631,6 +634,8 @@ class EsparCanComponent : public climate::Climate,
   sensor::Sensor *regulating_temperature_sensor_{nullptr};
   text_sensor::TextSensor *pro_timer_sensor_[3]{nullptr, nullptr, nullptr};
   text_sensor::TextSensor *pro_clock_sensor_{nullptr};
+  text_sensor::TextSensor *pro_event_frame_sensor_{nullptr};
+  text_sensor::TextSensor *pro_countdown_frame_sensor_{nullptr};
   binary_sensor::BinarySensor *pro_timer_active_sensor_{nullptr};
   uint32_t pro_room_ms_{0};
   uint32_t pro_clock_check_ms_{0};

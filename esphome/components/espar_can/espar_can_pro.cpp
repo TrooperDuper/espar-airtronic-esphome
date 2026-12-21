@@ -10,6 +10,7 @@
 //               Sunday), B2 bits 0–4 hour, B3 bits 0–5 minute, B4 mode (01 heat,
 //               02 fan, 03 residual heat), B5 bit 7 active + bits 0–6 minutes,
 //               B6 change counter
+//   0x5D, 0x5E  event and countdown of a run: shown raw (hex) for reverse engineering
 //   0x10A       clock: B0 bits 0–2 weekday (Monday = 0), B1 bits 2–7 minute and
 //               bits 0/1 = weekday set / time set, B3 bits 0–4 hour
 //   0x2C4 D5–D6 the temperature the heater regulates on, (°C + 50) × 10 LE
@@ -121,6 +122,15 @@ void EsparCanComponent::pro_rx_(const twai_message_t &msg) {
       publish_temp(pro_room_sensor_, room / 10.0f - 50.0f);
     }
     publish_temp(pro_setpoint_sensor_, (d[0] != 0x00 && d[1] == 0x05 && sp < 0xFE00) ? sp / 10.0f : NAN);
+    return;
+  }
+  if ((id == 0x5D || id == 0x5E) && n == 8) {
+    // Raw frame as text, on change: how the Pro codes a start, a stop, a duration, a countdown
+    text_sensor::TextSensor *s = id == 0x5D ? pro_event_frame_sensor_ : pro_countdown_frame_sensor_;
+    if (!s) return;
+    char txt[24];
+    snprintf(txt, sizeof(txt), "%02X %02X %02X %02X %02X %02X %02X %02X", d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]);
+    if (s->state != txt) s->publish_state(txt);
     return;
   }
   if (id >= 0x67 && id <= 0x69 && n >= 7) {

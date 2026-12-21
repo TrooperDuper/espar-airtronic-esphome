@@ -59,7 +59,8 @@ Config options (see CONFIG_SCHEMA below):
                       frames_per_second, idle_time (s without a received frame).
   easystart_pro     — optional entities read from the EasyStart Pro's frames (listen
                       only): room_temperature, setpoint, timer_1..timer_3 (text, e.g.
-                      "Mon-Fri 07:00, heat 19.0 C, 30 min, off"), timer_active, clock.
+                      "Mon-Fri 07:00, heat 19.0 C, 30 min, off"), timer_active, clock,
+                      event_frame / countdown_frame (the Pro's 0x5D / 0x5E as hex text).
                       Timers and clock are kept in flash. time_id: the Pro's clock is
                       set by itself after a power cut (cohabitation only).
   regulating_temperature — the temperature the heater regulates on (0x2C4 D5-D6).
@@ -135,6 +136,8 @@ CONF_ROOM_TEMPERATURE           = "room_temperature"
 CONF_SETPOINT                   = "setpoint"
 CONF_TIMER_ACTIVE               = "timer_active"
 CONF_CLOCK                      = "clock"
+CONF_EVENT_FRAME                = "event_frame"
+CONF_COUNTDOWN_FRAME            = "countdown_frame"
 CONF_TIME_ID                    = "time_id"
 CONF_REGULATING_TEMPERATURE     = "regulating_temperature"
 PRO_TIMER_KEYS                  = ("timer_1", "timer_2", "timer_3")
@@ -286,6 +289,8 @@ EASYSTART_PRO_SCHEMA = cv.Schema(
         **{cv.Optional(k): text_sensor.text_sensor_schema(icon="mdi:timer-outline") for k in PRO_TIMER_KEYS},
         cv.Optional(CONF_TIMER_ACTIVE): binary_sensor.binary_sensor_schema(icon="mdi:timer-alert-outline"),
         cv.Optional(CONF_CLOCK): text_sensor.text_sensor_schema(icon="mdi:clock-outline"),
+        cv.Optional(CONF_EVENT_FRAME): text_sensor.text_sensor_schema(icon="mdi:code-braces", entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+        cv.Optional(CONF_COUNTDOWN_FRAME): text_sensor.text_sensor_schema(icon="mdi:code-braces", entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
         cv.Optional(CONF_TIME_ID): cv.use_id(time_.RealTimeClock),
     }
 )
@@ -408,6 +413,10 @@ async def to_code(config):
         cg.add(var.set_pro_timer_active_sensor(await binary_sensor.new_binary_sensor(pro[CONF_TIMER_ACTIVE])))
     if CONF_CLOCK in pro:
         cg.add(var.set_pro_clock_sensor(await text_sensor.new_text_sensor(pro[CONF_CLOCK])))
+    if CONF_EVENT_FRAME in pro:
+        cg.add(var.set_pro_event_frame_sensor(await text_sensor.new_text_sensor(pro[CONF_EVENT_FRAME])))
+    if CONF_COUNTDOWN_FRAME in pro:
+        cg.add(var.set_pro_countdown_frame_sensor(await text_sensor.new_text_sensor(pro[CONF_COUNTDOWN_FRAME])))
     if CONF_TIME_ID in pro:
         cg.add(var.set_time(await cg.get_variable(pro[CONF_TIME_ID])))
     if CONF_REGULATING_TEMPERATURE in config:

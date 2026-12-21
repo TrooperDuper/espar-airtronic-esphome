@@ -147,6 +147,8 @@ static std::unique_ptr<Rig> boot(const Options &o, const ESPTime &rtc_now) {
   c.set_pro_timer_sensor(2, r->t("timer_3"));
   c.set_pro_timer_active_sensor(r->b("timer_active"));
   c.set_pro_clock_sensor(r->t("remote_clock"));
+  c.set_pro_event_frame_sensor(r->t("remote_event_frame"));
+  c.set_pro_countdown_frame_sensor(r->t("remote_countdown_frame"));
   r->rtc.sim_now = rtc_now;
   c.set_time(&r->rtc);
   c.set_diagnostics_enabled(o.diag);

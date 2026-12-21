@@ -119,6 +119,19 @@ def test_room_temperature_and_setpoint(bench):
     assert r.last("remote_setpoint") == "nan"          # no setpoint in fan mode
 
 
+def test_event_and_countdown_frames_are_shown_raw(bench):
+    """The Pro's 0x5D / 0x5E as hex text, published on change only."""
+    b = bench(cohab=0, diag_standby=0)
+    for t in (3000, 3150, 3300, 3450):
+        b.frame(t, 0x5D, "09 05 1E 00 00 00 D2 00")
+    b.frame(4000, 0x5E, "1E 00 01 00 00 00 00 00")
+    b.frame(5000, 0x5D, "0C 00 FF FF 00 00 FE FF")
+    r = b.run(6000)
+    assert r.values("remote_event_frame") == ["09 05 1E 00 00 00 D2 00", "0C 00 FF FF 00 00 FE FF"]
+    assert r.values("remote_countdown_frame") == ["1E 00 01 00 00 00 00 00"]
+    assert r.tx == []
+
+
 def test_clock_text(bench):
     b = bench(cohab=0, diag_standby=0)
     b.frame(3000, 0x10A, "10 00 01 20 10 01")
