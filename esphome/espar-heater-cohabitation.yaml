@@ -81,8 +81,13 @@ time:
     id: sntp_time
     timezone: ${timezone}
 
+# The board's own page (http://<board>/): web/espar-heater-page.js, stored in the firmware,
+# so it works without Internet. Remove the two js_ lines for ESPHome's standard page.
 web_server:
   port: 80
+  version: 2
+  js_include: web/espar-heater-page.js
+  js_url: ""
 
 safe_mode:
 
