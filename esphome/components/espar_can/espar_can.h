@@ -123,6 +123,8 @@ static constexpr uint32_t DIAG_IDLE_INTERVAL_MS  = 60000;  // sweep period while
 static constexpr uint32_t DIAG_HOURS_INTERVAL_MS = 60000;  // FD17 counters move once a minute
 static constexpr uint8_t  DIAG_MAX_TIMEOUTS      =    10;  // consecutive → fall back to the idle period
 static constexpr uint32_t DIAG_WAKE_SETTLE_MS    =  5000;  // in standby: stay quiet this long after the bus woke up (a Pro asks right after waking it)
+static constexpr uint32_t REST_REFRESH_AFTER_MS  = 20000;  // bus asleep this long in the after-run: one refresh
+static constexpr uint8_t  REST_REFRESH_MAX_TRIES =     8;  // then give up (the heater shows it at the next wake-up)
 static constexpr uint32_t REFRESH_MAX_MS         =  8000;  // refresh_once() gives up after this long
 static constexpr uint32_t DIAG_BUS_AWAKE_MS      =  1000;  // in standby: ask only while heater frames keep coming
 static constexpr uint32_t DIAG_OTHER_TESTER_MS   = 300000; // stay quiet this long after another tester (e.g. the Pro error menu) used 0x7A0
@@ -560,6 +562,10 @@ class EsparCanComponent : public climate::Climate,
   bool     refresh_on_{false};         // refresh_once() running
   bool     refresh_started_{false};    // its diagnostic sweep has started
   uint32_t refresh_since_{0};
+  // The Pro lets the bus sleep before the heater reports the end of its after-run: the
+  // entities would stay on "cooldown" until the next wake-up (van, 2026-12-22 23:51).
+  uint8_t  rest_tries_{0};
+  uint32_t rest_last_ms_{0};
   void     refresh_end_(const char *why);
   // ── Cohabitation state (espar_can_coh.cpp) ──
   bool     coh_enabled_{false};

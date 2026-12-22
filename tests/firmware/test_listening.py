@@ -154,6 +154,35 @@ def test_timers_and_clock_survive_a_reboot(bench):
 
 
 # ── Diagnostics: reads only ───────────────────────────────────────────────────
+def test_bus_asleep_in_the_after_run_is_woken_until_the_heater_rests(bench):
+    """The Pro lets the bus sleep while the heater still says "after-run" (0x2C4 03 08, van,
+    2026-12-22 23:51): the board wakes it 20 s later for one read, and ends on IDLE."""
+    b = bench(cohab=1, diag_standby=1)
+    b.pro(3000, 10_000)
+    b.heater(3000, 10_000, state="03 08 00 00")       # bus asleep at 10 s, after-run not over
+    b.pro(30_300, 40_000)                             # woken by the board: the heater is at rest
+    b.heater(30_350, 40_000, state="03 00 00 00")
+    r = b.run(120_000)
+    check_safety(r)
+    assert r.last("heater_state", before=29_000) == "COOLDOWN"
+    wake = [f for f in r.tx if f.t > 10_500]
+    assert 29_900 <= wake[0].t <= 30_300, f"first frame after the sleep: {wake[0]}"
+    assert r.last("heater_state") == "IDLE"
+    assert r.tx[-1].t < 45_000, "it kept waking a heater at rest"
+
+
+def test_after_run_wake_ups_stop_after_8_tries(bench):
+    """A heater that never answers is not woken for ever."""
+    b = bench(cohab=1, diag_standby=1)
+    b.pro(3000, 10_000)
+    b.heater(3000, 10_000, state="03 08 00 00")
+    r = b.run(900_000)
+    check_safety(r)
+    starts = [f.t for f, g in zip(r.tx[1:], r.tx) if f.t - g.t > 5000 and f.t > 10_500]
+    assert len(starts) <= 8
+    assert r.tx[-1].t < 400_000
+
+
 def test_refresh_reads_only(bench):
     """"Refresh": the bus is woken as unit 2 and the heater is asked read-only questions."""
     b = bench(cohab=1, diag_standby=1)

@@ -95,6 +95,17 @@ void EsparCanComponent::loop() {
   // ── Cohabitation (unit 2 next to the Pro): everything is sent from there ─
   pro_loop_(now);
   if (refresh_on_ && (now - refresh_since_) > REFRESH_MAX_MS) refresh_end_("time out");
+  // After-run cut short by a sleeping bus: wake it for one read, until the heater is at rest
+  if (!cooldown_) {
+    rest_tries_ = 0;
+  } else if (coh_enabled_ && !refresh_on_ && rest_tries_ < REST_REFRESH_MAX_TRIES &&
+             (now - heater_last_seen_) > REST_REFRESH_AFTER_MS && (now - rest_last_ms_) > REST_REFRESH_AFTER_MS) {
+    rest_tries_++;
+    rest_last_ms_ = now;
+    ESP_LOGI(TAG, "The bus sleeps but the after-run was not over: refresh %u of %u", rest_tries_,
+             REST_REFRESH_MAX_TRIES);
+    refresh_once();
+  }
   if (keep_awake_ && (now - keep_awake_since_) > KEEP_AWAKE_MAX_MS) set_keep_awake(false);
   if (coh_enabled_) coh_loop_(now);
 
