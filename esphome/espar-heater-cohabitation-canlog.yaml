@@ -1,0 +1,7 @@
+# Test build for reverse engineering: the cohabitation firmware (unchanged) plus
+# the CAN frame log (every received frame in the log, tag "csv", and a "Marker" button).
+#   esphome run espar-heater-cohabitation-canlog.yaml
+# Go back to espar-heater-cohabitation.yaml when the capture is done.
+packages:
+  base: !include espar-heater-cohabitation.yaml
+  can_log: !include packages/can-log.yaml
