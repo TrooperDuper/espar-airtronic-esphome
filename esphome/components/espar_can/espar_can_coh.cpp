@@ -370,6 +370,15 @@ void EsparCanComponent::refresh_end_(const char *why) {
   ESP_LOGI(TAG, "Refresh %s after %lu ms — the bus may sleep", why, (unsigned long) (millis() - refresh_since_));
 }
 
+// True while the heater is in its after-run (and still talking), and a few seconds after
+// it, so the last values read are the resting ones. Never wakes a sleeping bus.
+bool EsparCanComponent::after_run_hold_(uint32_t now) {
+  if (after_run_last_read_ && (now - after_run_end_ms_) >= AFTER_RUN_LAST_READ_MS) after_run_last_read_ = false;
+  if ((now - heater_last_seen_) >= 2000) return false;
+  if (after_run_last_read_) return true;
+  return cooldown_ && (now - after_run_since_) < AFTER_RUN_HOLD_MAX_MS;
+}
+
 void EsparCanComponent::set_keep_awake(bool on) {
   if (on && !coh_enabled_) {
     ESP_LOGW(TAG, "Keep awake refused: only in cohabitation (the node sends nothing otherwise)");
@@ -398,8 +407,10 @@ void EsparCanComponent::coh_loop_(uint32_t now) {
     coh_publish_status_("No remote");
   }
 
-  // set_keep_awake() and refresh_once() (HA "Actualiser") wake the bus as unit 2
-  if ((keep_awake_ || refresh_on_) && (int32_t) (coh_need_until_ - now) < 2000) coh_need_until_ = now + 2000;
+  // set_keep_awake() and refresh_once() (HA "Actualiser") wake the bus as unit 2; the
+  // after-run keeps it awake until the heater says it is at rest
+  if ((keep_awake_ || refresh_on_ || after_run_hold_(now)) && (int32_t) (coh_need_until_ - now) < 2000)
+    coh_need_until_ = now + 2000;
   const bool want_nm = (int32_t) (coh_need_until_ - now) > 0 || coh_req_wait_pro_ || coh_req_left_ != 0;
   coh_nm_on_ = want_nm;
   const bool app = want_nm || bus_awake;

@@ -154,33 +154,42 @@ def test_timers_and_clock_survive_a_reboot(bench):
 
 
 # ── Diagnostics: reads only ───────────────────────────────────────────────────
-def test_bus_asleep_in_the_after_run_is_woken_until_the_heater_rests(bench):
-    """The Pro lets the bus sleep while the heater still says "after-run" (0x2C4 03 08, van,
-    2026-12-22 23:51): the board wakes it 20 s later for one read, and ends on IDLE."""
+def test_bus_kept_awake_until_the_after_run_is_over(bench):
+    """The Pro stops its NM while the heater still says "after-run" (0x2C4 03 08; van, 2026-12-22
+    23:51, the state stayed COOLDOWN): unit 2 keeps the bus awake until the heater says it is at
+    rest (03 00), 5 s more for the last values, then goes quiet."""
     b = bench(cohab=1, diag_standby=1)
-    b.pro(3000, 10_000)
-    b.heater(3000, 10_000, state="03 08 00 00")       # bus asleep at 10 s, after-run not over
-    b.pro(30_300, 40_000)                             # woken by the board: the heater is at rest
-    b.heater(30_350, 40_000, state="03 00 00 00")
+    b.pro(3000, 10_000)                               # the Pro is ready to sleep at 10 s
+    b.heater(3000, 60_000, state="03 08 00 00")       # after-run until 60 s
+    b.heater(60_000, 70_000, state="03 00 00 00")     # at rest
     r = b.run(120_000)
     check_safety(r)
-    assert r.last("heater_state", before=29_000) == "COOLDOWN"
-    wake = [f for f in r.tx if f.t > 10_500]
-    assert 29_900 <= wake[0].t <= 30_300, f"first frame after the sleep: {wake[0]}"
+    nm = [f.t for f in r.sent(0x613)]
+    gaps = [b_ - a_ for a_, b_ in zip(nm, nm[1:]) if 10_000 < a_ < 60_000]
+    assert nm and max(gaps) < 1500, "NM stopped during the after-run"
+    assert 62_000 < nm[-1] < 68_000, f"last NM at {nm[-1]}"
+    assert r.last("heater_state", before=59_000) == "COOLDOWN"
     assert r.last("heater_state") == "IDLE"
-    assert r.tx[-1].t < 45_000, "it kept waking a heater at rest"
 
 
-def test_after_run_wake_ups_stop_after_8_tries(bench):
-    """A heater that never answers is not woken for ever."""
+def test_after_run_hold_ends_after_10_minutes(bench):
+    """A heater that never leaves its after-run does not keep the bus awake for ever."""
     b = bench(cohab=1, diag_standby=1)
     b.pro(3000, 10_000)
-    b.heater(3000, 10_000, state="03 08 00 00")
+    b.heater(3000, 900_000, state="03 08 00 00")
     r = b.run(900_000)
     check_safety(r)
-    starts = [f.t for f, g in zip(r.tx[1:], r.tx) if f.t - g.t > 5000 and f.t > 10_500]
-    assert len(starts) <= 8
-    assert r.tx[-1].t < 400_000
+    assert 590_000 < r.sent(0x613)[-1].t < 615_000
+
+
+def test_no_hold_when_the_heater_is_at_rest(bench):
+    """Heater at rest: unit 2 stops its NM with the Pro, as before."""
+    b = bench(cohab=1, diag_standby=1)
+    b.pro(3000, 10_000)
+    b.heater(3000, 60_000)
+    r = b.run(120_000)
+    check_safety(r)
+    assert r.sent(0x613)[-1].t < 12_500
 
 
 def test_refresh_reads_only(bench):
