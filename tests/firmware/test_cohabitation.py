@@ -156,11 +156,47 @@ def test_heat_setpoints(bench, celsius, word):
     assert r.sent(0xF9, start=5999)[0].hex == f"05 05 1E 00 00 00 {word}"
 
 
-@pytest.mark.parametrize("minutes,word", [(30, "1E 00"), (60, "3C 00"), (90, "5A 00"), (120, "78 00"), (480, "E0 01"), (720, "D0 02"), (0, "D0 02")])
+@pytest.mark.parametrize("minutes,word", [(30, "1E 00"), (60, "3C 00"), (90, "5A 00"), (120, "78 00"), (480, "E0 01"), (720, "D0 02"), (0, "FF 7F")])
 def test_run_times(bench, minutes, word):
-    """The run time goes into D3-D4. 0 ("Unlimited") is sent as 720 min, the Pro's longest."""
+    """The run time goes into D3-D4. 0 ("Unlimited") is sent as FF 7F, the Pro's own "∞"
+    (its 0x5D `05 05 FF 7F 00 00 DC 00` and `0D 05 FF 7F 00 00 DC 00`, van, 2026-12-22)."""
     r = request_scenario(bench, "mode fan", OFF, 1, FAN, runtime=minutes)
     assert r.sent(0xF9, start=5999)[0].hex == f"09 02 {word} 00 00 FE FF"
+
+
+def test_unlimited_run_has_no_countdown(bench):
+    """A run without end: no remaining time (unknown), no countdown frame, no stop of ours."""
+    b = bench(diag_standby=0)
+    end = 4 * 60_000
+    b.frame(2990, 0x5D, pro_event(1))
+    b.pro(3000, end)
+    b.heater(3000, end)
+    b.do(2000, "runtime 0")
+    b.do(6000, "mode fan")
+    pro_takes(b, 6300, FAN, end)
+    r = b.run(end)
+    check_safety(r)
+    assert [f.hex for f in r.sent(0xF9, start=5999)] == ["09 02 FF 7F 00 00 FE FF"] * 4
+    assert r.sent(0xFA, start=6000) == []
+    assert r.last("remaining_time") == "nan"
+    assert r.mode() == "fan"
+
+
+def test_the_pros_own_unlimited_run_has_no_remaining_time(bench):
+    """The Pro starts a run with "∞" (frames heard in the van, 2026-12-22): remaining time unknown,
+    then 720 min when the Pro is set to 720, then unknown again."""
+    b = bench(diag_standby=0)
+    b.pro(3000, 15_000, order=OFF)
+    b.heater(3000, 15_000)
+    pro_takes(b, 5000, heat(22), 15_000)
+    b.frame(5000, 0x5D, "05 05 FF 7F 00 00 DC 00")
+    b.frame(8000, 0x5D, "09 05 D0 02 00 00 DC 00")
+    b.frame(11000, 0x5D, "0D 05 FF 7F 00 00 DC 00")
+    r = b.run(15_000)
+    check_safety(r)
+    assert r.last("remaining_time", before=7900) == "nan"
+    assert r.last("remaining_time", before=10900) == "720.00"
+    assert r.last("remaining_time") == "nan"
 
 
 def test_order_shows_the_request_only_while_the_pro_takes_it(bench):

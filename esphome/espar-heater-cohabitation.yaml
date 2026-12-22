@@ -102,7 +102,7 @@ espar_can:
   can_rx_pin: ${can_rx_pin}
   # Never a frame as unit 1: the Pro is on the bus
   start_in_standby: true
-  # The duration of a request comes from "Run time" below (0 = unlimited, sent as 720 min)
+  # The duration of a request comes from "Run time" below (0 = unlimited, sent as FF 7F like the Pro's "∞")
   max_run_time: 0min
   visual:
     min_temperature: 8
@@ -199,7 +199,7 @@ espar_can:
     part_number:
       name: "Heater part number"
 
-# Duration sent with each request, like the Pro's. "Unlimited" = 720 min, the Pro's longest.
+# Duration sent with each request, like the Pro's. "Unlimited" = no end ("∞" on the Pro); "Remaining time" is then unknown.
 select:
   - platform: template
     id: run_time

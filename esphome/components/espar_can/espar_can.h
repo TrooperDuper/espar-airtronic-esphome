@@ -590,6 +590,7 @@ class EsparCanComponent : public climate::Climate,
   // Pro as unit 2: 0xFA = 0x5E + 0x9C, minutes left + counter, x4 every 60 s) and ends it.
   bool     coh_run_ours_{false};
   uint32_t coh_run_start_ms_{0};
+  static constexpr uint16_t COH_NO_END = 0x7FFF;   // duration word of a run without end ("∞" on the Pro)
   uint16_t coh_run_minutes_{0};
   uint16_t coh_run_left_{0};           // minutes left at the last countdown
   uint8_t  coh_fa_[8]{};

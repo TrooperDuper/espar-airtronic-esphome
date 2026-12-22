@@ -102,7 +102,7 @@ on the unit-2 IDs was taken at once.
 |---|---|
 | D1 | `(counter << 2) \| state` — counter 1→2→3→1 per request, state 0 off, 1 on, 3 started by a timer |
 | D2 | mode: `05` heat, `02` fan, `00` stop |
-| D3–D4 | duration, minutes, LE (`D0 02` = 720 = "infinite" on the Pro) |
+| D3–D4 | duration, minutes, LE (`D0 02` = 720); `FF 7F` = no end ("∞" on the Pro, its own `0x5D 05 05 FF 7F 00 00 DC 00` heard on 2026-12-22; no `0x5E` countdown during such a run) |
 | D5–D6 | `00 00` |
 | D7–D8 | setpoint, 0.1 °C LE (`BE 00` = 19.0 °C); `FE FF` = none |
 

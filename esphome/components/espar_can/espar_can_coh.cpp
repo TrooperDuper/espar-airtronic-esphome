@@ -18,7 +18,8 @@
 //   fan 30 min   09 02 1E 00 00 00 FE FF      stop fan   0C 00 FF FF 00 00 FE FF
 //   heat 19 °C   05 05 1E 00 00 00 BE 00      stop heat  08 00 FF FF 00 00 FE FF
 // (D3–D4 minutes, D7–D8 setpoint in 0.1 °C: the Pro's own 0x5D uses the same
-// layout, e.g. 09 05 1E 00 00 00 D2 00 for 21 °C; 720 min shows as 720 min.)
+// layout, e.g. 09 05 1E 00 00 00 D2 00 for 21 °C; 720 min shows as 720 min;
+// FF 7F = no end, the Pro's "∞": its 0x5D 05 05 FF 7F 00 00 DC 00 heard on 2026-12-22.)
 // D1 = (change counter << 2) | state: counter 1→2→3→1 with every request, state
 // 0 = off, 1 = on, 3 = started by a timer. Every sequence heard fits: 04, 09, 0C,
 // 05, 08 from the Pro as unit 2; 08, 0F, 04, 09, 0C from the Pro as unit 1.
@@ -103,7 +104,9 @@ void EsparCanComponent::update_bus_status_(uint32_t now) {
 void EsparCanComponent::coh_publish_remaining_(int32_t minutes) {
   if (minutes == coh_remaining_pub_) return;
   coh_remaining_pub_ = minutes;
-  if (coh_remaining_sensor_) coh_remaining_sensor_->publish_state(minutes < 0 ? NAN : (float) minutes);
+  // No number for a run without end: the sensor shows "unknown"
+  if (coh_remaining_sensor_)
+    coh_remaining_sensor_->publish_state(minutes < 0 || minutes == COH_NO_END ? NAN : (float) minutes);
 }
 
 void EsparCanComponent::set_cohabitation(bool on) {
@@ -261,10 +264,10 @@ void EsparCanComponent::coh_queue_request_(const uint8_t *req, const uint8_t *f0
 }
 
 void EsparCanComponent::coh_control_() {
-  // Duration: the "Durée de chauffe" select, in minutes (30, 60, 90 and 720 taken and
-  // shown by the Pro). 0 = "infinite": its coding has not been heard → 720 min.
+  // Duration: the "Run time" select, in minutes (30, 60, 90 and 720 taken and shown by
+  // the Pro). 0 = no end: FF 7F, as the Pro codes its own "∞".
   uint32_t minutes = max_run_time_ms_ / 60000;
-  if (minutes == 0) minutes = 720;
+  if (minutes == 0) minutes = COH_NO_END;
   if (minutes < 10) minutes = 10;
   const uint8_t dl = minutes & 0xFF, dh = (minutes >> 8) & 0xFF;
   float t = std::isnan(this->target_temperature) ? 20.0f : this->target_temperature;
@@ -490,7 +493,9 @@ void EsparCanComponent::coh_loop_(uint32_t now) {
   }
 
   // Our run: countdown every minute (0xFA x4, as the Pro does as unit 2), stop at the end
-  if (coh_run_ours_ && coh_req_left_ == 0 && !coh_req_wait_pro_ && coh_req_check_at_ == 0) {
+  // (a run without end has no countdown: the Pro sends none either)
+  if (coh_run_ours_ && coh_run_minutes_ != COH_NO_END && coh_req_left_ == 0 && !coh_req_wait_pro_ &&
+      coh_req_check_at_ == 0) {
     const uint32_t gone = (now - coh_run_start_ms_) / 60000;
     const uint16_t left = gone >= coh_run_minutes_ ? 0 : static_cast<uint16_t>(coh_run_minutes_ - gone);
     if (left != coh_run_left_) {
