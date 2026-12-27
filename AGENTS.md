@@ -8,9 +8,9 @@ Instructions for anyone working on this code, people or AI coding assistants (an
 An ESPHome external component (`espar_can`) that talks to Eberspächer / Espar Airtronic air
 heaters over CAN (500 kbps, 11-bit IDs), plus reverse-engineering notes, captures and tools.
 
-- Developed on an Airtronic **S3 B2L petrol 12 V** with a WeAct CAN485 board (upstream).
+- Developed on an Airtronic **S3 B2L petrol 12 V** with a WeAct CAN485 board.
 - Also tested on an Airtronic **D2 diesel 24 V** with an **EasyStart Pro** and a **Waveshare
-  ESP32-S3-RS485-CAN** board (this fork: listen-only capture, direct control with the Pro
+  ESP32-S3-RS485-CAN** board (listen-only capture, direct control with the Pro
   unplugged, cohabitation as control unit 2 next to the Pro).
 
 ## Layout
@@ -18,7 +18,7 @@ heaters over CAN (500 kbps, 11-bit IDs), plus reverse-engineering notes, capture
 | Path | What |
 |---|---|
 | `esphome/components/espar_can/` | the component: `espar_can.cpp/.h` (Pro emulation, diagnostics), `espar_can_coh.cpp` (cohabitation), `espar_can_pro.cpp` (the Pro's frames decoded, listen only), `__init__.py` (YAML schema) |
-| `esphome/espar-heater.yaml`, `espar-heater-full.yaml` | upstream configs (WeAct board, component replaces the Pro) |
+| `esphome/espar-heater.yaml`, `espar-heater-full.yaml` | the original configs (WeAct board, component replaces the Pro) |
 | `esphome/espar-heater-waveshare-s3.yaml` | Waveshare board, component replaces the Pro (Pro unplugged) |
 | `esphome/espar-heater-cohabitation.yaml` + `boards/` + `packages/` | Pro kept: cohabitation (control unit 2); board, network and options chosen at the top |
 | `ha-card/` | Home Assistant card for the cohabitation config |

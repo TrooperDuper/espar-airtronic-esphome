@@ -97,7 +97,7 @@ external_components:
       path: components
     components: [espar_can]
   # Without a local copy of this repository:
-  # - source: github://flori4n/espar-airtronic-esphome@main
+  # - source: github://TrooperDuper/espar-airtronic-esphome@main
   #   components: [espar_can]
 
 espar_can:
