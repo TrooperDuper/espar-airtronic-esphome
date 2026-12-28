@@ -58,7 +58,7 @@ This repository documents everything collected along the way — every raw captu
 ## What's still open
 
 - ⚠️ Tested on two heaters only: Airtronic S3 B2L Gasoline 12V (ESP32 replaces the Pro) and Airtronic D2 Diesel 24V (both modes) — other variants untested
-- ⚠️ Cohabitation is not tested on the S3 B2L yet, and not next to a Pro with the WeAct board (it compiles)
+- ⚠️ Cohabitation was only tested on one setup: Airtronic D2 24 V + Waveshare board. Not tried yet on an S3 B2L or with the WeAct board.
 - ⚠️ Cohabitation: a power cut of the Pro and the ESP32 together is not tested with the current firmware (see [known issues](#known-issues))
 - ⚠️ Boot sync requires heater power and ESP32 to start together (see [known issues](#known-issues))
 
