@@ -59,7 +59,7 @@ This repository documents everything collected along the way — every raw captu
 
 - ⚠️ Tested on two heaters only: Airtronic S3 B2L Gasoline 12V (ESP32 replaces the Pro) and Airtronic D2 Diesel 24V (both modes) — other variants untested
 - ⚠️ Cohabitation is not tested on the S3 B2L yet, and not next to a Pro with the WeAct board (it compiles)
-- ⚠️ Cohabitation: when the Pro loses power it loses the pairing and has to be regrouped by hand (see [known issues](#known-issues))
+- ⚠️ Cohabitation: a power cut of the Pro and the ESP32 together is not tested with the current firmware (see [known issues](#known-issues))
 - ⚠️ Boot sync requires heater power and ESP32 to start together (see [known issues](#known-issues))
 
 See the [open issues](../../issues) for details and ways to contribute.
@@ -148,7 +148,7 @@ espar-airtronic-esphome/
 ## Known issues
 
 - **Boot sync (~20s delay):** The ESP32 must restart when heater power is applied to complete the CAN handshake. A relay wired to heater power triggers the restart automatically; expect ~20s before the climate entity becomes active after powering the heater.
-- **Cohabitation — pairing lost on a Pro power cut:** when the EasyStart Pro loses power it forgets control unit 2 and shows MISMATCH; regroup again by hand on the Pro. Planned: the ESP32 as unit 1 and the Pro as unit 2, so that a power cut re-pairs by itself. [UNCONFIRMED]
+- **Cohabitation — power cuts:** when the EasyStart Pro alone loses power and the ESP32 stays powered, the pairing is kept: the ESP32 answers the Pro's roll call, no MISMATCH (seen 2026-12-22). If the ESP32 is silent when the Pro powers up, the Pro shows MISMATCH about 14 s later. Not tested with the current firmware: the Pro and the node losing power together (same fuse). With earlier firmware that gave MISMATCH every time, and the regroup had to be confirmed again by hand. [UNCONFIRMED]
 - **Heartbeat jitter:** The heater occasionally gaps its 0x625 heartbeat by >5s. The component tolerates up to 10s before declaring a disconnect. Occasional "heartbeat lost" log messages at longer intervals are expected and self-recover.
 
 ---

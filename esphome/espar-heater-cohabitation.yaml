@@ -11,7 +11,7 @@
 #    2. Wire CAN H / CAN L to the heater's bus, heater off, and flash.
 #    3. Power the Pro off and on: it shows "MISMATCH — OK: Regroup". Confirm, and
 #       keep "control unit" as temperature sensor.
-#       Known limit: after every power cut of the Pro, confirm the regroup again.
+#       If the Pro shows MISMATCH again after a power cut, confirm the regroup again.
 #
 #  Never flash while the heater runs: the board goes silent for ~15 s.
 #  Tested on an Airtronic D2 24 V + EasyStart Pro + Waveshare ESP32-S3-RS485-CAN.

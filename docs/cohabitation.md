@@ -25,7 +25,7 @@ Code: [`espar_can_coh.cpp`](../esphome/components/espar_can/espar_can_coh.cpp) (
 | Clock | `0x10B` | the Pro takes the time at once |
 | Timer 1–3 | `0x103`–`0x105` | written into the Pro (checked in its menu) |
 | Bus sleep | roll-call answer | the bus still falls asleep |
-| Pro power cut | — | **pairing lost every time**: MISMATCH, regroup again by hand |
+| Pro power cut, node powered | roll-call answer | pairing kept, no MISMATCH (2026-12-22) |
 | Diagnostics | UDS read-only on `0x7A0` | read while the Pro runs the heater, no error on the Pro |
 
 Not proven yet: an **active** timer written by the node that starts a run by itself (tried once,
@@ -44,9 +44,11 @@ To remove the node: switch cohabitation off, power-cycle the Pro, confirm the MI
 A silent unit 2 also gives MISMATCH at the Pro's next power-up, so the node answers the roll
 call by itself.
 
-**Known limit:** when the Pro loses power, it loses the pairing (MISMATCH, regroup again by hand),
-every time we tried. Next step: the node as unit 1 and the Pro as unit 2, so that a power cut
-re-pairs by itself. Swapping the roles worked on 13/12; what is missing is the room temperature:
+**Power cuts:** when the Pro alone loses power and the node stays powered, the pairing is kept: the
+node answers the roll call and no MISMATCH appears (seen 2026-12-22; the Pro had lost its clock and
+timers, the node set the clock again). With a silent node the Pro shows MISMATCH about 14 s after its
+power-up (measured the same evening). Not tested with the current firmware: the Pro and the node losing power together (same fuse). With earlier firmware that gave MISMATCH every time, and the regroup had to be confirmed again by hand. [UNCONFIRMED]
+Possible next step: the node as unit 1 and the Pro as unit 2, so that a power cut re-pairs by itself. Swapping the roles worked on 13/12; what is missing is the room temperature:
 unit 1 must send one (without it the heater went into "Emergency run"), and reading the Pro's
 sensor when the Pro is unit 2 is not done yet. [UNCONFIRMED]
 
