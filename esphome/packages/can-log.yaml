@@ -1,0 +1,32 @@
+# CAN frame log (optional, for reverse engineering): every received frame is logged
+# with the tag "csv" in the SavvyCAN layout (tools/esphome_log_to_csv.py turns a log
+# into a CSV), plus a "Marker" button that writes a numbered line to find a moment again.
+#   esphome logs <config>.yaml --device <ip> > capture.log
+esphome:
+  on_boot:
+    - priority: 600
+      then:
+        - lambda: |-
+            id(espar).add_on_frame_callback([](uint32_t can_id, bool ext, const uint8_t *d, uint8_t len) {
+              char data[3 * 8 + 1];
+              size_t n = 0;
+              for (uint8_t i = 0; i < len; i++) n += snprintf(data + n, sizeof(data) - n, "%02X,", d[i]);
+              data[n] = '\0';
+              ESP_LOGI("csv", "%llu,%08X,%s,Rx,0,%u,%s", (unsigned long long) esp_timer_get_time(),
+                       (unsigned) can_id, ext ? "true" : "false", (unsigned) len, data);
+            });
+
+globals:
+  - id: mark_count
+    type: uint32_t
+    initial_value: "0"
+
+button:
+  - platform: template
+    name: "Marker"
+    icon: mdi:map-marker
+    entity_category: diagnostic
+    on_press:
+      - lambda: |-
+          id(mark_count)++;
+          ESP_LOGI("mark", "%llu,%u", (unsigned long long) esp_timer_get_time(), (unsigned) id(mark_count));

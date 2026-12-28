@@ -75,6 +75,10 @@ A single ~71,000 frame session with the OEM EasyStart Pro controller connected. 
 
 See `easystart-pro-session/README.md` for reassembly instructions.
 
+### `d2-24v-easystart-pro/`
+
+Listen-only captures from a diesel **Airtronic D2 24 V** with its EasyStart Pro, taken with a Waveshare ESP32-S3-RS485-CAN. Same protocol as the S3 B2L. Covers bus wake-up, fan, setpoint range (8–38 °C), heating, after-run and a complete Pro init burst. See `d2-24v-easystart-pro/README.md`.
+
 ### `fault-codes/`
 
 Not yet populated. See [docs/fault-codes.md](../docs/fault-codes.md) for the capture plan and P-code reference. Contributions of triggered fault captures are very welcome.

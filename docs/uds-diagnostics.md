@@ -128,6 +128,11 @@ The names of the start-up and ignition steps describe what the other values did 
 | `14` | Burning | steady burn, from ~+3:20 min. Same code on the Hydronic |
 | `28` | Control pause | heat requested but setpoint reached: blower and fuel pump stopped, no flame. **0x2C4 still reports D1 = `09` HEATING.** Same code on the Hydronic |
 | `1E` | Cooldown | after the stop command, until 0x2C4 returns to `03 00`. Same code on the Hydronic |
+| `0A` | Warm-up | **Airtronic D2 24 V** (instead of `07`/`08`/`09`): from glow plug on to full power. Glow plug on at entry, fuel pump ~1 min later, flame ~10 s after that, power demand ramps up, glow plug off, then `14`. ~4.5 min. [UNCONFIRMED] after a long stop (heater cold) |
+| `0C` | Warm-up (restart) | **Airtronic D2 24 V**: same sequence as `0A` in ~3 min. [UNCONFIRMED] when the heater was stopped shortly before (still warm: flame sensor ~50–60 °C at entry) |
+| `1F` | Cooldown before pause | **Airtronic D2 24 V**: setpoint reached; flame out, fuel pump 0, blower stays on at a lower level for ~4 min while the flame sensor cools, then `28` |
+
+The three D2 codes come from Home Assistant history (12–15/12/2026): `0A` and `0C` were each seen in every start (9 starts, every `0A` after a long stop, every `0C` after a recent run), `1F` before each of 2 control pauses. The cold / warm reading is a hypothesis from these 9 starts.
 
 ---
 

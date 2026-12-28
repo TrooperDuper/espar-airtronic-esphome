@@ -15,7 +15,7 @@
 |---|---|---|---|
 | 0x2C4 | Heater → Controller | ~100ms | Primary status: state, flag 0x20, temperature echo |
 | 0x2C5 | Heater → Controller | ~100ms | Reserved (always zero) |
-| 0x2C6 | Heater → Controller | ~100ms | Static hardware config ID |
+| 0x2C6 | Heater → Controller | ~100ms | Setpoint range [HYPOTHESIS] (was "static hardware config ID") |
 | 0x625 | Heater → Controller | ~100ms | Heater alive heartbeat |
 | 0x54  | Controller → Heater | ~200ms | Primary command: mode, setpoint |
 | 0x55  | Controller → Heater | ~200ms | Config A (static) |
@@ -103,9 +103,15 @@ Sent every ~100ms while heater is powered. Absence for >10s indicates heater off
 
 ---
 
-### 0x2C6 — Hardware Config ID
+### 0x2C6 — Setpoint range [HYPOTHESIS]
 
-Always `32 00 7C 01 00 00 00 00`. Static hardware identifier — no actionable content.
+`32 00 7C 01 00 00 00 00` on the S3 B2L 12 V, `50 00 7C 01 00 00 00 00` on an Airtronic D2 24 V.
+
+**[HYPOTHESIS] Setpoint range the heater accepts:** D1–D2 = minimum, D3–D4 = maximum, 16-bit LE in
+0.1 °C (`50 00` = 8.0 °C, `32 00` = 5.0 °C, `7C 01` = 38.0 °C). On the D2 24 V the EasyStart Pro
+accepts setpoints from exactly 8 to 38 °C. Not yet checked on the S3 (does its Pro go down to 5 °C?).
+During a bus wake-up the first 0x2C6 frame is `FE FF FE FF`. See
+[captures/d2-24v-easystart-pro](../captures/d2-24v-easystart-pro/README.md).
 
 ---
 

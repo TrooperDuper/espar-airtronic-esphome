@@ -1,9 +1,10 @@
 #pragma once
 // =============================================================================
-//  Espar Airtronic S3 CAN Controller — ESPHome External Component
-//  Trooper camper project.  WeAct CAN485 V1.0  (ESP32 TWAI)
+//  Espar Airtronic CAN Controller — ESPHome External Component
+//  Trooper camper project.  WeAct CAN485 V1.0 / Waveshare ESP32-S3-RS485-CAN (ESP32 TWAI)
 //
-//  CAN pins: TX=GPIO27  RX=GPIO26  500 kbps  standard 11-bit frames
+//  CAN pins: TX=GPIO27  RX=GPIO26 by default (can_tx_pin / can_rx_pin), 500 kbps,
+//  standard 11-bit frames
 //
 //  Protocol summary (from RE captures):
 //    HEATER → CONTROLLER
@@ -39,6 +40,10 @@
 //    Mode OFF      → always send IDLE command
 //    HEAT and FAN_ONLY end after max_run_time (default 120 min, 0 = no limit)
 //
+//  Cohabitation (cohabitation: block): the node is control unit 2 next to an
+//  EasyStart Pro and commands the heater through it. See espar_can_coh.cpp and
+//  docs/cohabitation.md.
+//
 //  Fault detection (0x2C4 D1=0x0B + D3 fault code — confirmed via RE captures):
 //    - D1=0x0B = FAULT state; D3 holds fault code bits
 //    - D3=0x20 (bit5) = flame loss / fuel starvation
@@ -53,6 +58,11 @@
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "driver/twai.h"
+#include "esphome/core/preferences.h"
+#ifdef USE_TIME
+#include "esphome/components/time/real_time_clock.h"
+#endif
+#include <string>
 #ifdef USE_OTA_STATE_LISTENER
 #include "esphome/components/ota/ota_backend.h"
 #endif
@@ -62,6 +72,7 @@ namespace esphome {
 namespace espar_can {
 
 // ── Heater 0x2C4 D1 state bytes ─────────────────────────────────────────
+static constexpr uint8_t HEATER_STATE_WAKING  = 0x00;   // first frame after a wake-up
 static constexpr uint8_t HEATER_STATE_STARTUP = 0x02;
 static constexpr uint8_t HEATER_STATE_IDLE    = 0x03;
 static constexpr uint8_t HEATER_STATE_INIT    = 0x08;   // brief transition (1-2 frames)
@@ -91,6 +102,9 @@ static constexpr uint32_t HEARTBEAT_TIMEOUT_MS  = 10000;  // loss of 0x625 (heat
 static constexpr uint32_t STARTUP_TIMEOUT_MS    = 90000;  // stuck in STARTUP state
 static constexpr uint8_t  MAX_FAILED_STARTS     =    10;  // → lockout
 static constexpr uint32_t FOREIGN_CTRL_TIMEOUT_MS = 5000; // other controller considered gone after this
+
+// Keep the bus awake (set_keep_awake, cohabitation only): switches itself off after this.
+static constexpr uint32_t KEEP_AWAKE_MAX_MS     = 120000;
 // Timings mimic the manual sequence that released the lock every time:
 // FAN held ≥5 s, then IDLE. Short early pulses (600 ms, ~2 s after power-up)
 // failed and left the lock harder to clear, so wait for the heater to settle.
@@ -108,6 +122,12 @@ static constexpr uint32_t DIAG_GAP_MS            =    50;  // pause between requ
 static constexpr uint32_t DIAG_IDLE_INTERVAL_MS  = 60000;  // sweep period while the heater idles
 static constexpr uint32_t DIAG_HOURS_INTERVAL_MS = 60000;  // FD17 counters move once a minute
 static constexpr uint8_t  DIAG_MAX_TIMEOUTS      =    10;  // consecutive → fall back to the idle period
+static constexpr uint32_t DIAG_WAKE_SETTLE_MS    =  5000;  // in standby: stay quiet this long after the bus woke up (a Pro asks right after waking it)
+static constexpr uint32_t AFTER_RUN_HOLD_MAX_MS  = 600000; // bus kept awake during the after-run, at most
+static constexpr uint32_t AFTER_RUN_LAST_READ_MS =   5000; // and this long after it, for the resting values
+static constexpr uint32_t REFRESH_MAX_MS         =  8000;  // refresh_once() gives up after this long
+static constexpr uint32_t DIAG_BUS_AWAKE_MS      =  1000;  // in standby: ask only while heater frames keep coming
+static constexpr uint32_t DIAG_OTHER_TESTER_MS   = 300000; // stay quiet this long after another tester (e.g. the Pro error menu) used 0x7A0
 static constexpr uint8_t  DIAG_PAD               =  0xAA;
 static constexpr size_t   DIAG_BUF_SIZE          =    64;  // longest polled answer is 31 bytes
 static constexpr uint8_t  UDS_READ_DATA          =  0x22;  // ReadDataByIdentifier
@@ -155,8 +175,9 @@ static constexpr uint16_t DIAG_DIDS[DIAG_ITEM_COUNT] = {
 };
 
 // ── GPIO ─────────────────────────────────────────────────────────────────
-static constexpr gpio_num_t CAN_TX_PIN = GPIO_NUM_27;
-static constexpr gpio_num_t CAN_RX_PIN = GPIO_NUM_26;
+// Defaults: WeAct CAN485 V1.0. Override with can_tx_pin / can_rx_pin.
+static constexpr gpio_num_t CAN_TX_PIN_DEFAULT = GPIO_NUM_27;
+static constexpr gpio_num_t CAN_RX_PIN_DEFAULT = GPIO_NUM_26;
 
 
 class EsparCanComponent : public climate::Climate,
@@ -186,6 +207,70 @@ class EsparCanComponent : public climate::Climate,
                            ota::OTAComponent *comp) override;
 #endif
   void set_tx_standby(bool s);
+  bool get_tx_standby() const { return tx_standby_; }
+  // start_in_standby: true — boot in CAN standby (nothing is sent until set_tx_standby(false)
+  // or cohabitation). Set before setup(), so not a single frame goes out at boot.
+  void set_start_in_standby(bool b) { if (b) tx_standby_ = true; }
+
+  // ── Cohabitation: the node is control unit 2 next to the EasyStart Pro ─────────
+  // Learnt on an Airtronic D2 24 V on 2026-12-13 (docs/cohabitation.md): unit 2 = NM
+  // 0x613, frames 0x54–0x6D + 0x9C, clock 0x10B. It commands through the Pro: a
+  // request on 0xF9 (x4), the Pro takes it into its own 0x54. When it does not
+  // command, its 0xF0 always repeats the Pro's 0x54 (a different order makes the
+  // heater toggle). The Pro must have been regrouped once with the node present
+  // (MISMATCH → OK). Off: the node only listens (and reads diagnostics if allowed).
+  // Safe to call before setup() (e.g. from a restoring template switch).
+  void set_cohabitation(bool on);
+  bool get_cohabitation() const { return coh_enabled_; }
+  void set_coh_status_sensor(text_sensor::TextSensor *s) { coh_status_sensor_ = s; }
+  // Minutes left of the current run (0 = stopped): from the Pro's countdown (0x5E) when
+  // it started the run, counted here when the run was asked by this node.
+  void set_coh_remaining_sensor(sensor::Sensor *s) { coh_remaining_sensor_ = s; }
+  // Real time for the Pro's clock (0x10B), weekday 0 = Monday.
+  void coh_set_clock(uint8_t wd, uint8_t h, uint8_t mi, uint8_t se);
+  // The Pro's clock was set (by hand or by coh_set_clock) since its last power-up.
+  bool coh_pro_clock_set() const { return pro_clock_seen_ && (pro_clock_[1] & 0x03) == 0x03; }
+  // Timer 1..3 of the Pro (0x103–0x105). mode 1 heat, 2 fan; setpoint 8–25.5 °C; 10–120 min.
+  void coh_set_timer(uint8_t idx, uint8_t day_mask, uint8_t h, uint8_t mi, uint8_t mode, float setpoint_c,
+                     uint8_t minutes, bool active);
+  // One read of everything (HA "Actualiser"): wake the bus as unit 2, read every
+  // diagnostic value once, then let the bus sleep (ends by itself after REFRESH_MAX_MS).
+  void refresh_once();
+  // Keep the bus awake as unit 2 (e.g. while the Pro's workshop menu reads the fault
+  // memory). Switches itself off after KEEP_AWAKE_MAX_MS. Cohabitation only.
+  void set_keep_awake(bool on);
+  bool get_keep_awake() const { return keep_awake_; }
+
+  // ── EasyStart Pro: its frames decoded (listen only, see espar_can_pro.cpp) ──────
+  void set_pro_room_sensor(sensor::Sensor *s) { pro_room_sensor_ = s; }
+  void set_pro_setpoint_sensor(sensor::Sensor *s) { pro_setpoint_sensor_ = s; }
+  void set_pro_timer_sensor(uint8_t i, text_sensor::TextSensor *s) { if (i < 3) pro_timer_sensor_[i] = s; }
+  void set_pro_timer_active_sensor(binary_sensor::BinarySensor *s) { pro_timer_active_sensor_ = s; }
+  void set_pro_clock_sensor(text_sensor::TextSensor *s) { pro_clock_sensor_ = s; }
+  // The Pro's last event (0x5D) and countdown (0x5E) frames as hex text, for reverse engineering.
+  void set_pro_event_frame_sensor(text_sensor::TextSensor *s) { pro_event_frame_sensor_ = s; }
+  void set_pro_countdown_frame_sensor(text_sensor::TextSensor *s) { pro_countdown_frame_sensor_ = s; }
+  void set_regulating_temperature_sensor(sensor::Sensor *s) { regulating_temperature_sensor_ = s; }
+  // The Pro's room temperature was received less than max_age_ms ago (it is only on an awake bus).
+  bool pro_room_fresh(uint32_t max_age_ms) const { return pro_room_ms_ != 0 && (millis() - pro_room_ms_) < max_age_ms; }
+  float get_pro_room_temperature() const { return pro_room_sensor_ ? pro_room_sensor_->state : NAN; }
+#ifdef USE_TIME
+  // With a time source, the Pro's clock is set by itself after a power cut (cohabitation only).
+  void set_time(time::RealTimeClock *t) { time_ = t; }
+#endif
+  // Set the Pro's clock to the time source's time now. False without a valid time.
+  bool set_pro_clock_now();
+
+  // ── CAN bus activity: received frames per second and seconds without a frame ──
+  void set_bus_status_sensor(text_sensor::TextSensor *s) { bus_status_sensor_ = s; }
+  void set_bus_frames_per_second_sensor(sensor::Sensor *s) { bus_frames_per_second_sensor_ = s; }
+  void set_bus_idle_seconds_sensor(sensor::Sensor *s) { bus_idle_seconds_sensor_ = s; }
+
+  // Every received frame, e.g. to log or decode the Pro's frames in YAML:
+  //   id(espar).add_on_frame_callback([](uint32_t can_id, bool ext, const uint8_t *d, uint8_t len) { ... });
+  void add_on_frame_callback(std::function<void(uint32_t, bool, const uint8_t *, uint8_t)> &&cb) {
+    frame_callback_.add(std::move(cb));
+  }
   // Which room temperature the heater regulates on. Can be changed at run time,
   // e.g. from a template select:  - lambda: id(espar).set_room_sensor_controller(x == "External");
   //   false — its own sensor (intake air read over UDS, minus the heater's 3 K)
@@ -199,6 +284,7 @@ class EsparCanComponent : public climate::Climate,
   // Controller identity: 24-bit ID sent in 0x60D D3–D5, and the
   // last byte of init frame 0x62. Changing either at runtime re-runs the init
   // handshake (same path as leaving CAN standby).
+  void set_can_pins(uint8_t tx, uint8_t rx) { can_tx_pin_ = (gpio_num_t) tx; can_rx_pin_ = (gpio_num_t) rx; }
   void set_controller_id(uint32_t id24);
   void set_init_0x62_byte(uint8_t b);
   uint8_t  get_init_0x62_byte() const { return init_62_last_; }
@@ -215,6 +301,9 @@ class EsparCanComponent : public climate::Climate,
   // ── Diagnostics (UDS, read-only) — only active with a `diagnostics:` block ──
   void set_diagnostics_enabled(bool e)                             { diag_enabled_ = e; }
   void set_diagnostics_interval(uint32_t ms)                       { diag_interval_ms_ = ms; }
+  // Also read in CAN standby (another controller in charge), only while the bus is awake
+  void set_diagnostics_in_standby(bool b)                          { diag_in_standby_ = b; }
+  bool get_diagnostics_in_standby() const                          { return diag_in_standby_; }
   void set_flame_detected_sensor(binary_sensor::BinarySensor *s)   { flame_detected_sensor_ = s; }
   void set_combustion_state_sensor(text_sensor::TextSensor *s)     { combustion_state_sensor_ = s; }
   void set_flame_temperature_sensor(sensor::Sensor *s)             { flame_temperature_sensor_ = s; }
@@ -269,6 +358,8 @@ class EsparCanComponent : public climate::Climate,
   void handle_diagnostics_(uint32_t now);
   bool diag_wanted_(uint8_t item, uint32_t now) const;
   void diag_send_request_(uint8_t item);
+  void send_diag_frame_(const uint8_t *d);
+  bool diag_may_send_(uint32_t now) const;
   void handle_diag_frame_(const twai_message_t &msg);
   void diag_process_response_(const uint8_t *data, uint16_t len);
   // Starting, heating, fan or cooldown — anything but plain IDLE
@@ -334,6 +425,12 @@ class EsparCanComponent : public climate::Climate,
   text_sensor::TextSensor     *hardware_version_sensor_{nullptr};
   text_sensor::TextSensor     *part_number_sensor_{nullptr};
   text_sensor::TextSensor     *fault_memory_sensor_{nullptr};
+  text_sensor::TextSensor     *bus_status_sensor_{nullptr};
+  sensor::Sensor              *bus_frames_per_second_sensor_{nullptr};
+  sensor::Sensor              *bus_idle_seconds_sensor_{nullptr};
+  uint32_t bus_last_rx_ms_{0};
+  uint32_t bus_window_rx_{0};
+  uint32_t bus_stats_ms_{0};
 
   // ── Config ────────────────────────────────────────────────────────────
   // When true, the cabin temperature sensor value is in °F and will be
@@ -369,6 +466,8 @@ class EsparCanComponent : public climate::Climate,
   uint8_t  settings_change_ctr_{0};   // 0x63 D4, counts 1→2→3→1 with every change (0 after power-up)
   // Controller identity. Defaults = the maintainer's EasyStart Pro. The heater
   // accepted any ID tested (incl. made-up and MAC-derived) and doesn't check 0x62 D8.
+  gpio_num_t can_tx_pin_{CAN_TX_PIN_DEFAULT};
+  gpio_num_t can_rx_pin_{CAN_RX_PIN_DEFAULT};
   uint8_t ctrl_id_[3]{0x82, 0xB6, 0x09};  // 0x60D D3–D5
   uint8_t init_62_last_{0xF1};            // 0x62 D8
 
@@ -378,6 +477,8 @@ class EsparCanComponent : public climate::Climate,
   uint32_t foreign_ctrl_last_ms_{0};
   uint8_t  foreign_ctrl_id_[3]{};
   void     note_foreign_controller_(const twai_message_t &msg);
+
+  CallbackManager<void(uint32_t, bool, const uint8_t *, uint8_t)> frame_callback_;
 
   // ── Cooldown (D1=IDLE, D2 bit3 set, D3=0) ─────────────────────────────
   bool     cooldown_{false};
@@ -439,6 +540,9 @@ class EsparCanComponent : public climate::Climate,
 
   // ── UDS diagnostics ───────────────────────────────────────────────────
   bool     diag_enabled_{false};      // `diagnostics:` block present
+  bool     diag_in_standby_{false};   // read in CAN standby too (read-only, bus awake only)
+  bool     other_tester_seen_{false}; // another tester's request on 0x7A0 recently
+  uint32_t t_other_tester_{0};
   uint32_t diag_interval_ms_{10000};  // sweep period while the heater is active
   bool     diag_sweep_active_{false};
   bool     diag_sweep_requested_{true};       // sweep once right after connecting / going idle
@@ -454,6 +558,107 @@ class EsparCanComponent : public climate::Climate,
   uint8_t  diag_pending_{0};          // its DiagItem
   uint32_t t_diag_request_{0};
   uint32_t t_diag_done_{0};
+  uint32_t bus_awake_since_{0};       // heater frames resumed after a silence
+  bool     refresh_on_{false};         // refresh_once() running
+  bool     refresh_started_{false};    // its diagnostic sweep has started
+  uint32_t refresh_since_{0};
+  // The Pro lets the bus sleep before the heater reports the end of its after-run: the
+  // entities stayed on "cooldown" until the next wake-up (van, 2026-12-22 23:51). Unit 2
+  // keeps the bus awake until the heater says it is at rest, then reads once more.
+  uint32_t after_run_since_{0};
+  bool     after_run_last_read_{false};
+  uint32_t after_run_end_ms_{0};
+  bool     after_run_hold_(uint32_t now);
+  void     refresh_end_(const char *why);
+  // ── Cohabitation state (espar_can_coh.cpp) ──
+  bool     coh_enabled_{false};
+  bool     keep_awake_{false};         // set_keep_awake()
+  uint32_t keep_awake_since_{0};
+  uint16_t pro_room_word_{0};          // the Pro's room value (0x54 D5–D6)
+  bool     pro_room_valid_{false};
+  bool     coh_nm_on_{false};          // NM 0x613 being sent (we ask for the bus)
+  bool     coh_app_on_{false};         // 0xF0–0xF3 / 0x101 being sent (bus awake)
+  uint32_t coh_last_nm_ms_{0};         // last NM frame (0x600–0x67F) from another node
+  uint32_t coh_last_pro_nm_ms_{0};     // last 0x60D
+  uint32_t coh_need_until_{0};         // keep NM on until (command, roll call...)
+  uint32_t coh_t_nm_{0}, coh_t_app_{0}, coh_t_101_{0};
+  uint8_t  coh_101_seq_{0};
+  uint8_t  pro54_[4]{0x00, 0x00, 0xFE, 0xFF};
+  bool     pro54_valid_{false};
+  uint32_t pro54_ms_{0};
+  uint8_t  coh_f0_[4]{0x00, 0x00, 0xFE, 0xFF};   // override while a request is being taken
+  uint32_t coh_f0_until_{0};
+  uint8_t  coh_req_[8]{};
+  uint8_t  coh_req_left_{0};
+  uint32_t coh_req_t_{0};
+  bool     coh_req_wait_pro_{false};   // request queued until the Pro is awake
+  uint8_t  coh_req_ctr_{0};            // change counter of the last request (0x5D / 0xF9 D1 bits 2-3), shared with the Pro
+  uint8_t  coh_req_try_{0};            // attempts made for the current request
+  uint32_t coh_req_check_at_{0};       // when to check that the Pro took it (0 = nothing pending)
+  // Run asked by this board: the unit that starts a run sends its countdown (heard from the
+  // Pro as unit 2: 0xFA = 0x5E + 0x9C, minutes left + counter, x4 every 60 s) and ends it.
+  bool     coh_run_ours_{false};
+  uint32_t coh_run_start_ms_{0};
+  static constexpr uint16_t COH_NO_END = 0x7FFF;   // duration word of a run without end ("∞" on the Pro)
+  uint16_t coh_run_minutes_{0};
+  uint16_t coh_run_left_{0};           // minutes left at the last countdown
+  uint8_t  coh_fa_[8]{};
+  uint8_t  coh_fa_left_{0};
+  uint8_t  coh_fa_ctr_{0};
+  int32_t  coh_remaining_pub_{-1};
+  sensor::Sensor *coh_remaining_sensor_{nullptr};
+  void coh_publish_remaining_(int32_t minutes);
+  uint32_t coh_req_queued_ms_{0};
+  bool     coh_settings_pending_{false};
+  uint32_t coh_t_settings_{0};
+  bool     coh_rollcall_seen_{false};
+  uint8_t  pro_clock_[6]{};
+  bool     pro_clock_seen_{false};
+  uint8_t  pro_timer_ctr_[3]{0, 0, 0};
+  uint8_t  coh_timer_[3][8]{};
+  uint8_t  coh_timer_left_[3]{0, 0, 0};
+  uint8_t  coh_clock_[6]{};
+  uint8_t  coh_clock_left_{0};
+  std::string coh_status_;
+  text_sensor::TextSensor *coh_status_sensor_{nullptr};
+  void coh_rx_(const twai_message_t &msg);
+  void coh_loop_(uint32_t now);
+  void note_bus_rx_();                   // a frame was received (bus activity sensors)
+  void update_bus_status_(uint32_t now);  // publish bus status / frames per second / idle time
+  void coh_control_();
+  void coh_queue_request_(const uint8_t *req, const uint8_t *f0);
+  void coh_send_settings_();
+  void coh_follow_pro_();
+  void coh_publish_status_(const char *s);
+
+  // EasyStart Pro decoding (espar_can_pro.cpp)
+  struct ProSaved {
+    uint8_t timer[3][7];
+    uint8_t clock[6];
+    uint8_t valid;       // bits 0-2 timers 1-3, bit 3 clock
+  } __attribute__((packed));
+  ProSaved pro_saved_{};
+  ESPPreferenceObject pro_pref_;
+  sensor::Sensor *pro_room_sensor_{nullptr};
+  sensor::Sensor *pro_setpoint_sensor_{nullptr};
+  sensor::Sensor *regulating_temperature_sensor_{nullptr};
+  text_sensor::TextSensor *pro_timer_sensor_[3]{nullptr, nullptr, nullptr};
+  text_sensor::TextSensor *pro_clock_sensor_{nullptr};
+  text_sensor::TextSensor *pro_event_frame_sensor_{nullptr};
+  text_sensor::TextSensor *pro_countdown_frame_sensor_{nullptr};
+  binary_sensor::BinarySensor *pro_timer_active_sensor_{nullptr};
+  uint32_t pro_room_ms_{0};
+  uint32_t pro_clock_check_ms_{0};
+#ifdef USE_TIME
+  time::RealTimeClock *time_{nullptr};
+#endif
+  void pro_setup_();
+  void pro_rx_(const twai_message_t &msg);
+  void pro_loop_(uint32_t now);
+  void pro_publish_timer_active_();
+  static std::string pro_timer_text_(const uint8_t *d);
+  static std::string pro_clock_text_(const uint8_t *d);
+
   // ISO-TP reassembly
   uint8_t  diag_buf_[DIAG_BUF_SIZE];
   uint16_t diag_len_{0};

@@ -1,0 +1,125 @@
+# Frost protection (optional): when the vehicle gets colder than "Frost protection
+# start below", heat at ${frost_setpoint} °C until it is back to "Frost protection
+# stop at". The temperature is the EasyStart Pro's; the bus is woken once an hour to
+# read it. A run started by hand (on the Pro or from Home Assistant) is never touched.
+# Needs cohabitation on, and `easystart_pro: room_temperature:` in espar_can.
+# Off by default.
+substitutions:
+  frost_setpoint: "8"            # °C, the Pro's lowest setpoint
+  frost_check_ms: "3600000"      # wake the bus once an hour to read the temperature
+
+switch:
+  - platform: template
+    id: frost_guard
+    name: "Frost protection"
+    icon: mdi:snowflake-thermometer
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    turn_on_action:
+      - lambda: id(frost_wake_ms) = 0;   # read the temperature at the next check
+    turn_off_action:
+      - script.execute: frost_stop
+
+number:
+  - platform: template
+    id: frost_on_temp
+    name: "Frost protection start below"
+    icon: mdi:thermometer-chevron-down
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: -3
+    min_value: -15
+    max_value: 5
+    step: 0.5
+    unit_of_measurement: "°C"
+    mode: box
+  - platform: template
+    id: frost_off_temp
+    name: "Frost protection stop at"
+    icon: mdi:thermometer-chevron-up
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 4
+    min_value: 0
+    max_value: 15
+    step: 0.5
+    unit_of_measurement: "°C"
+    mode: box
+
+binary_sensor:
+  - platform: template
+    id: frost_bs
+    name: "Frost protection running"
+    icon: mdi:snowflake-thermometer
+
+globals:
+  - id: frost_wake_ms        # last time the bus was woken to read the temperature
+    type: uint32_t
+    initial_value: "0"
+  - id: frost_start_ms       # last start (one attempt per 10 min at most)
+    type: uint32_t
+    initial_value: "0"
+  - id: frost_running        # a frost-protection run is on (kept over a reboot)
+    type: bool
+    restore_value: true
+    initial_value: "false"
+
+script:
+  # End a frost-protection run, only if it is still ours (heat at the frost setpoint)
+  - id: frost_stop
+    then:
+      - lambda: |-
+          auto *c = id(espar);
+          if (id(frost_running) && c->mode == climate::CLIMATE_MODE_HEAT &&
+              std::fabs(c->target_temperature - ${frost_setpoint}.0f) < 0.05f) {
+            ESP_LOGW("frost", "Frost protection: stop");
+            auto call = c->make_call();
+            call.set_mode(climate::CLIMATE_MODE_OFF);
+            call.perform();
+          }
+          id(frost_running) = false;
+          id(frost_bs).publish_state(false);
+
+interval:
+  - interval: 30s
+    then:
+      - lambda: |-
+          auto *c = id(espar);
+          if (!id(frost_guard).state || !c->get_cohabitation()) return;
+          const uint32_t now = millis();
+          // The Pro's temperature is only on a bus that is awake: wake it once an hour
+          if (!c->pro_room_fresh(120000)) {
+            if (id(frost_wake_ms) == 0 || now - id(frost_wake_ms) >= ${frost_check_ms}UL) {
+              id(frost_wake_ms) = now;
+              ESP_LOGI("frost", "Frost protection: waking the bus to read the temperature");
+              c->refresh_once();
+            }
+            return;
+          }
+          const float t = c->get_pro_room_temperature();
+          if (std::isnan(t)) return;
+          const bool ours = c->mode == climate::CLIMATE_MODE_HEAT &&
+                            std::fabs(c->target_temperature - ${frost_setpoint}.0f) < 0.05f;
+          if (id(frost_running)) {
+            if (!ours) {
+              ESP_LOGI("frost", "Frost protection: the run was changed or stopped by hand — let go");
+              id(frost_running) = false;
+            } else if (t >= id(frost_off_temp).state) {
+              ESP_LOGW("frost", "Frost protection: %.1f °C, back above %.1f °C", t, id(frost_off_temp).state);
+              id(frost_stop).execute();
+              return;
+            }
+          } else if (c->mode == climate::CLIMATE_MODE_OFF && t <= id(frost_on_temp).state &&
+                     (id(frost_start_ms) == 0 || now - id(frost_start_ms) >= 600000)) {
+            id(frost_start_ms) = now;
+            ESP_LOGW("frost", "Frost protection: %.1f °C (limit %.1f °C) — heating at ${frost_setpoint} °C", t,
+                     id(frost_on_temp).state);
+            id(frost_running) = true;
+            auto call = c->make_call();
+            call.set_mode(climate::CLIMATE_MODE_HEAT);
+            call.set_target_temperature(${frost_setpoint}.0f);
+            call.perform();
+          }
+          if (id(frost_bs).state != id(frost_running)) id(frost_bs).publish_state(id(frost_running));

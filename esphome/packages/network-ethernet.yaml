@@ -1,0 +1,19 @@
+# Ethernet, for a board with a W5500 SPI chip (e.g. Waveshare ESP32-S3-ETH, pins below).
+# Other board or chip: set the pins (or the type) from its documentation.
+# Not tested yet. Do not use with packages/wifi-power-save.yaml.
+substitutions:
+  eth_clk_pin: "13"
+  eth_mosi_pin: "11"
+  eth_miso_pin: "12"
+  eth_cs_pin: "14"
+  eth_interrupt_pin: "10"
+  eth_reset_pin: "9"
+
+ethernet:
+  type: W5500
+  clk_pin: ${eth_clk_pin}
+  mosi_pin: ${eth_mosi_pin}
+  miso_pin: ${eth_miso_pin}
+  cs_pin: ${eth_cs_pin}
+  interrupt_pin: ${eth_interrupt_pin}
+  reset_pin: ${eth_reset_pin}

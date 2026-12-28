@@ -1,6 +1,6 @@
 // =============================================================================
-//  Espar Airtronic S3 CAN Controller — ESPHome External Component
-//  Trooper camper project.  WeAct CAN485 V1.0  (ESP32 TWAI)
+//  Espar Airtronic CAN Controller — ESPHome External Component
+//  Trooper camper project.  WeAct CAN485 V1.0 / Waveshare ESP32-S3-RS485-CAN (ESP32 TWAI)
 // =============================================================================
 
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
@@ -28,13 +28,17 @@ static const char *const TAG = "espar_can";
 
 void EsparCanComponent::setup() {
   ESP_LOGCONFIG(TAG, "Initialising Espar CAN controller...");
+  pro_setup_();   // the Pro's timers and clock as last seen (kept in flash)
 
-  twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT(CAN_TX_PIN, CAN_RX_PIN, TWAI_MODE_NORMAL);
+  twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT(can_tx_pin_, can_rx_pin_, TWAI_MODE_NORMAL);
+  // The default RX queue (5 frames) overflows on an EasyStart Pro init burst
+  // (18 frames ~4 ms apart): "CAN RX queue full" seen on a D2 24 V.
+  g.rx_queue_len = 64;
   twai_timing_config_t  t = TWAI_TIMING_CONFIG_500KBITS();
   twai_filter_config_t  f = TWAI_FILTER_CONFIG_ACCEPT_ALL();
 
   if (twai_driver_install(&g, &t, &f) != ESP_OK) {
-    ESP_LOGE(TAG, "TWAI driver install failed — check GPIO27/26 wiring");
+    ESP_LOGE(TAG, "TWAI driver install failed — check CAN TX GPIO%d / RX GPIO%d wiring", can_tx_pin_, can_rx_pin_);
     this->mark_failed();
     return;
   }
@@ -88,6 +92,13 @@ void EsparCanComponent::loop() {
   // the heartbeat timeout — the cause of connect/disconnect flapping.
   uint32_t now = millis();
 
+  // ── Cohabitation (unit 2 next to the Pro): everything is sent from there ─
+  pro_loop_(now);
+  if (refresh_on_ && (now - refresh_since_) > REFRESH_MAX_MS) refresh_end_("time out");
+
+  if (keep_awake_ && (now - keep_awake_since_) > KEEP_AWAKE_MAX_MS) set_keep_awake(false);
+  if (coh_enabled_) coh_loop_(now);
+
   // ── Init burst retry until heater acks ──────────────────────────────
   if (!heater_connected_ && (now - t_init_last_) >= INIT_RESEND_MS) {
     send_init_burst_();
@@ -132,12 +143,16 @@ void EsparCanComponent::loop() {
   // ── UDS diagnostics (only with a `diagnostics:` block) ───────────────
   handle_diagnostics_(now);
 
+  // ── Bus activity sensors ──────────────────────────────────────────────
+  update_bus_status_(now);
+
   // ── Heartbeat timeout: heater went offline ────────────────────────────
   if (heater_connected_ && (now - heater_last_seen_) > HEARTBEAT_TIMEOUT_MS) {
     heater_connected_ = false;
     ESP_LOGW(TAG, "Heater heartbeat lost — waiting for reconnect");
     if (connected_sensor_) connected_sensor_->publish_state(false);
-    publish_fault_("Heartbeat lost");
+    // In CAN standby the bus simply goes to sleep when the Pro does: not a fault
+    if (!tx_standby_) publish_fault_("Heartbeat lost");
   }
 
   // ── Behavioral: stuck in STARTUP too long → failed start ─────────────
@@ -159,7 +174,8 @@ void EsparCanComponent::loop() {
   }
 
   // ── Max run time: HEAT / FAN ONLY end after max_run_time ─────────────
-  check_max_run_time_(now);
+  // (in cohabitation the Pro runs the duration it was given)
+  if (!coh_enabled_) check_max_run_time_(now);
 
   // ── Keep climate action in sync with actual heater state ──────────────
   update_climate_action_();
@@ -189,6 +205,14 @@ climate::ClimateTraits EsparCanComponent::traits() {
 void EsparCanComponent::control(const climate::ClimateCall &call) {
   if (locked_out_) {
     ESP_LOGW(TAG, "Ignoring climate control — heater is locked out");
+    return;
+  }
+  if (coh_enabled_) {
+    // Cohabitation: HA asks the Pro (unit 1), which runs the heater and shows it.
+    if (call.get_mode().has_value()) this->mode = *call.get_mode();
+    if (call.get_target_temperature().has_value()) this->target_temperature = *call.get_target_temperature();
+    coh_control_();
+    this->publish_state();
     return;
   }
 
@@ -284,7 +308,7 @@ void EsparCanComponent::update_climate_action_() {
     new_action = climate::CLIMATE_ACTION_OFF;
   } else if (this->mode == climate::CLIMATE_MODE_FAN_ONLY) {
     new_action = climate::CLIMATE_ACTION_FAN;
-  } else if (cmd_heating_) {
+  } else if (cmd_heating_ || coh_enabled_) {   // cohabitation: the Pro commands, same display
     // Report actual heater state so HA can show whether combustion is active.
     // In its own control pause the heater still reports D1=0x09; only FD10 shows it.
     bool pause = diag_phase_ == PHASE_CONTROL_PAUSE &&
@@ -352,10 +376,18 @@ void EsparCanComponent::handle_rx_() {
     twai_message_t msg;
     while (twai_receive(&msg, 0) == ESP_OK) {
 
+      if (!msg.rtr) note_bus_rx_();
+
       ESP_LOGVV(TAG, "RX 0x%03lX [%u]: %02X %02X %02X %02X %02X %02X %02X %02X",
         (unsigned long)msg.identifier, msg.data_length_code,
         msg.data[0], msg.data[1], msg.data[2], msg.data[3],
         msg.data[4], msg.data[5], msg.data[6], msg.data[7]);
+
+      frame_callback_.call(msg.identifier, msg.extd != 0, msg.data,
+                           msg.rtr ? 0 : (msg.data_length_code > 8 ? 8 : msg.data_length_code));
+
+      pro_rx_(msg);   // the Pro's room temperature, setpoint, timers and clock
+      coh_rx_(msg);   // cohabitation bookkeeping (also when off: the Pro's last order, clock, timers)
 
       switch (msg.identifier) {
         case 0x2C4:
@@ -408,7 +440,22 @@ void EsparCanComponent::handle_rx_() {
           break;
 
         case DIAG_REQUEST_ID:
-          // Another tester's diagnostic request (EasyScan, an EasyStart Pro's workshop menu)
+          // An ISO-TP flow control (30 xx xx) from another node is not a request: an
+          // EasyStart Pro sends one whenever the heater starts a multi-frame answer,
+          // also to OUR requests (seen 2026-12-06). Ignore it, or every long answer
+          // would pause our own diagnostics for DIAG_OTHER_TESTER_MS.
+          if (msg.data_length_code >= 1 && (msg.data[0] & 0xF0) == 0x30) break;
+          // Another tester's diagnostic request (EasyScan, an EasyStart Pro's workshop
+          // menu; our own frames are not received back). Give way: drop our pending
+          // request so its answer is not taken for ours, and stay quiet for a while.
+          if (!other_tester_seen_)
+            ESP_LOGI(TAG, "Another tester on 0x%03lX — diagnostics paused", (unsigned long) DIAG_REQUEST_ID);
+          other_tester_seen_ = true;
+          t_other_tester_    = millis();
+          if (diag_waiting_) {
+            diag_waiting_ = false;
+            t_diag_done_  = t_other_tester_;
+          }
           break;
 
         default:
@@ -561,6 +608,12 @@ void EsparCanComponent::parse_0x2C4_(const twai_message_t &msg) {
 
   bool was_active = heater_active_();
 
+  if (new_cooldown && !cooldown_) after_run_since_ = millis();
+  if (!new_cooldown && cooldown_) {            // after-run over: one more read of the values
+    after_run_last_read_  = true;
+    after_run_end_ms_     = millis();
+    diag_sweep_requested_ = true;
+  }
   heater_d1_state_ = new_state;
   flame_active_    = new_flame;
   flag_0x20_       = new_flag_0x20;
@@ -579,7 +632,8 @@ void EsparCanComponent::parse_0x2C4_(const twai_message_t &msg) {
       (new_state == HEATER_STATE_IDLE)    ? "IDLE"    :
       (new_state == HEATER_STATE_STARTUP) ? "STARTUP" :
       (new_state == HEATER_STATE_FAULT)   ? "FAULT"   :
-      (new_state == HEATER_STATE_INIT)    ? "INIT"    : "UNKNOWN";
+      (new_state == HEATER_STATE_INIT)    ? "INIT"    :
+      (new_state == HEATER_STATE_WAKING)  ? "WAKING"  : "UNKNOWN";
 
     ESP_LOGI(TAG, "Heater state: %s | Burning: %s | Flag0x20: %s | Echo: %u",
       state_str, new_flame ? "ON" : "off", new_flag_0x20 ? "set" : "clear", new_ctr);
@@ -588,6 +642,8 @@ void EsparCanComponent::parse_0x2C4_(const twai_message_t &msg) {
                msg.data[0], msg.data[1], msg.data[2], msg.data[3]);
     }
 
+    // D1 = 0x00 ("WAKING") is the heater's first frame after it wakes: one frame, D5-D6 = FE FF,
+    // seen at every wake-up of an Airtronic D2 24 V.
     if (heater_state_sensor_) heater_state_sensor_->publish_state(state_str);
     if (flame_sensor_)         flame_sensor_->publish_state(new_flame);
     if (flag_0x20_sensor_)     flag_0x20_sensor_->publish_state(new_flag_0x20);
@@ -600,7 +656,7 @@ void EsparCanComponent::parse_0x2C4_(const twai_message_t &msg) {
 void EsparCanComponent::note_heater_alive_() {
   // Update timestamp FIRST so the timeout check in loop() never sees a stale value
   // even if publish_state() callbacks re-enter loop logic synchronously.
-  heater_last_seen_ = millis();
+  { uint32_t t = millis(); if ((t - heater_last_seen_) > DIAG_BUS_AWAKE_MS) bus_awake_since_ = t; heater_last_seen_ = t; }
   if (!heater_connected_) {
     heater_connected_   = true;
     failed_start_count_ = 0;   // fresh connection resets failure counter
@@ -637,9 +693,13 @@ void EsparCanComponent::on_unexpected_id_(const twai_message_t &msg) {
 // The heater answers standard UDS requests in every state (idle, fan, heating,
 // cooldown). One sweep reads each identifier a configured entity needs, one
 // request at a time. Sweeps run every diagnostics update_interval while the
-// heater is active and once a minute while it idles. Nothing is sent in CAN
-// standby or while the heater is not connected. Nothing is written, reset or
-// cleared. Identifiers and scalings: docs/uds-diagnostics.md.
+// heater is active and once a minute while it idles. Nothing is sent while the
+// heater is not connected. In CAN standby nothing is sent either, unless
+// diagnostics in_standby is set: then the requests (on 0x7A0, an ID no controller
+// uses) go out only while the heater's frames keep coming, so they never wake a
+// sleeping bus. After another tester's request (EasyScan, a Pro's workshop menu)
+// the component stays quiet for a while. Nothing is written, reset or cleared.
+// Identifiers and scalings: docs/uds-diagnostics.md.
 
 // Whether this item should be requested in the current sweep.
 bool EsparCanComponent::diag_wanted_(uint8_t item, uint32_t now) const {
@@ -660,7 +720,7 @@ bool EsparCanComponent::diag_wanted_(uint8_t item, uint32_t now) const {
     case DIAG_PRESSURE:     return air_pressure_sensor_ != nullptr;
     case DIAG_COUNTERS: {
       bool any = operating_hours_sensor_ != nullptr;
-      for (auto *s : band_hours_sensor_) any = any || s != nullptr;
+      for (const auto *s : band_hours_sensor_) any = any || s != nullptr;
       return any && (!diag_hours_read_ || (now - t_diag_hours_last_) >= DIAG_HOURS_INTERVAL_MS);
     }
     case DIAG_STARTS:       return start_stop_count_sensor_ != nullptr;
@@ -676,7 +736,12 @@ bool EsparCanComponent::diag_wanted_(uint8_t item, uint32_t now) const {
 void EsparCanComponent::handle_diagnostics_(uint32_t now) {
   if (!diag_active_()) return;
 
-  if (tx_standby_ || !heater_connected_) {
+  if (other_tester_seen_ && (now - t_other_tester_) >= DIAG_OTHER_TESTER_MS) {
+    other_tester_seen_ = false;
+    ESP_LOGI(TAG, "Other tester gone — diagnostics resume");
+  }
+
+  if (!diag_may_send_(now)) {
     // Nothing to ask; start with a full sweep once the heater is back
     diag_waiting_              = false;
     diag_sweep_active_         = false;
@@ -703,6 +768,7 @@ void EsparCanComponent::handle_diagnostics_(uint32_t now) {
     diag_sweep_requested_ = false;
     diag_sweep_active_    = true;
     diag_sweep_pos_       = 0;
+    if (refresh_on_) refresh_started_ = true;
     t_diag_sweep_last_    = now;
   }
 
@@ -712,9 +778,42 @@ void EsparCanComponent::handle_diagnostics_(uint32_t now) {
     diag_sweep_pos_++;
   if (diag_sweep_pos_ >= DIAG_ITEM_COUNT) {
     diag_sweep_active_ = false;
+    if (refresh_on_ && refresh_started_) refresh_end_("done");
     return;
   }
   diag_send_request_(diag_sweep_pos_++);
+}
+
+// Whether diagnostic requests may go out now.
+bool EsparCanComponent::diag_may_send_(uint32_t now) const {
+  if (!heater_connected_) return false;
+  if (other_tester_seen_ && (now - t_other_tester_) < DIAG_OTHER_TESTER_MS) return false;
+  if (!tx_standby_) return true;
+  // Standby: another controller (or nobody) is in charge. Only ask while the bus is
+  // awake — a request on a sleeping bus would wake the heater and the controller.
+  if (!diag_in_standby_ || (now - heater_last_seen_) >= DIAG_BUS_AWAKE_MS) return false;
+  // A Pro that wakes the bus for its error menu asks within the same second, and the
+  // heater serves one tester at a time: our sweep right after a wake-up made the Pro
+  // show "CAN communication error" (2026-12-06). So wait after a wake-up, and only
+  // read when we woke the bus ourselves or the heater is running.
+  if (refresh_on_) return true;   // we woke the bus for this read: no need to wait
+  if ((now - bus_awake_since_) < DIAG_WAKE_SETTLE_MS) return false;
+  return keep_awake_ || heater_active_();
+}
+
+// Diagnostic frames on 0x7A0. In CAN standby send_frame_() is muted, so with
+// in_standby they are sent here directly (only 0x7A0, never a controller ID).
+void EsparCanComponent::send_diag_frame_(const uint8_t *d) {
+  if (!tx_standby_) {
+    send_frame_(DIAG_REQUEST_ID, d, 8);
+    return;
+  }
+  if (!diag_in_standby_) return;
+  twai_message_t msg = {};
+  msg.identifier       = DIAG_REQUEST_ID;
+  msg.data_length_code = 8;
+  for (int i = 0; i < 8; i++) msg.data[i] = d[i];
+  twai_transmit(&msg, pdMS_TO_TICKS(5));
 }
 
 // ISO-TP single frame: [03][22][DID hi][DID lo]  or  [03][19][02][08], padded with AA
@@ -723,7 +822,7 @@ void EsparCanComponent::diag_send_request_(uint8_t item) {
   uint8_t  sid = (item == DIAG_FAULT_MEMORY) ? UDS_READ_DTC : UDS_READ_DATA;
   const uint8_t d[8] = {0x03, sid, static_cast<uint8_t>(did >> 8), static_cast<uint8_t>(did & 0xFF),
                         DIAG_PAD, DIAG_PAD, DIAG_PAD, DIAG_PAD};
-  send_frame_(DIAG_REQUEST_ID, d, 8);
+  send_diag_frame_(d);
   diag_pending_   = item;
   diag_waiting_   = true;
   diag_expected_  = 0;
@@ -759,7 +858,7 @@ void EsparCanComponent::handle_diag_frame_(const twai_message_t &msg) {
       diag_next_seq_ = 1;
       // Flow control: send all remaining frames, 20 ms apart
       const uint8_t fc[8] = {0x30, 0x00, 0x14, DIAG_PAD, DIAG_PAD, DIAG_PAD, DIAG_PAD, DIAG_PAD};
-      send_frame_(DIAG_REQUEST_ID, fc, 8);
+      send_diag_frame_(fc);
       break;
     }
 
@@ -880,8 +979,14 @@ void EsparCanComponent::diag_process_response_(const uint8_t *data, uint16_t len
         (v[1] == 0x07) ? "Pre-glow" :       // glow plug on, fuel pump still off
         (v[1] == 0x08) ? "Ignition" :       // fuel pump starts
         (v[1] == 0x09) ? "Flame ramp-up" :  // flame detected, glow plug turns off
+        // Airtronic D2 24 V: one phase from the glow plug to full power, instead of 07/08/09.
+        // 0x0A ~4.5 min after a long stop, 0x0C ~3 min when the heater was still warm
+        // (9 starts out of 9 in Home Assistant history; cold / warm not proven).
+        (v[1] == 0x0A) ? "Warm-up" :
+        (v[1] == 0x0C) ? "Warm-up (restart)" :
         (v[1] == 0x14) ? "Burning" :
         (v[1] == 0x1E) ? "Cooldown" :
+        (v[1] == 0x1F) ? "Cooldown before pause" :  // D2: flame out, blower ~4 min, then control pause
         (v[1] == 0x28) ? "Control pause" :  // heat requested, setpoint reached: no flame (0x2C4 still says HEATING)
         (v[1] == 0xD2) ? "Ventilation" : nullptr;
       if (name) {
@@ -1084,6 +1189,8 @@ void EsparCanComponent::send_init_burst_() {
   // sends it when a setting changes. D2 stays 01: the room value always comes from
   // the control unit, also when it is the heater's own intake sensor handed back —
   // "no value" (FE FF) with D2 = 00 made the heater regulate on 0 °C.
+  // D3: 01 = room value available (an EasyStart Pro sends 00 while its own value is
+  // still unknown, FE FF in 0x54, seen 9 times out of 9 on a D2 24 V). Always 01 here.
   const uint8_t d63[] = {0x32, 0x01, 0x01, settings_change_ctr_, 0x00, 0x00, 0x00, 0x00};
   static const uint8_t d64[] = {0x3C,0x00,0x05,0x00,0xC8,0x00,0xFF,0x03};
   static const uint8_t d66[] = {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00};
@@ -1236,6 +1343,9 @@ void EsparCanComponent::set_max_run_time_minutes(float minutes) {
     ESP_LOGW(TAG, "Max run time → no limit");
   else
     ESP_LOGI(TAG, "Max run time → %.0f min", minutes);
+  // Cohabitation: a run is on → ask the Pro for the same run with the new duration
+  // (it takes the duration of a request: seen with a setpoint change, 2026-12-13).
+  if (coh_enabled_ && this->mode != climate::CLIMATE_MODE_OFF) coh_control_();
 }
 
 // The heater has no run-time limit of its own: HEAT or FAN ONLY is switched off
@@ -1345,6 +1455,8 @@ void EsparCanComponent::note_foreign_controller_(const twai_message_t &msg) {
   if (msg.identifier == 0x60D) {
     foreign_ctrl_id_[0] = msg.data[2] & 0xFE; foreign_ctrl_id_[1] = msg.data[3]; foreign_ctrl_id_[2] = msg.data[4];
   }
+  // Cohabitation: the Pro is expected on the bus (unit 1), nothing to report
+  if (coh_enabled_) { foreign_ctrl_present_ = true; return; }
   if (foreign_ctrl_present_) return;
   foreign_ctrl_present_ = true;
   if (tx_standby_) {
@@ -1375,7 +1487,7 @@ void EsparCanComponent::handle_status_burst_(uint32_t now) {
     uint16_t room  = room_word_();
     uint8_t ctr_lo = static_cast<uint8_t>(room & 0xFF);
     uint8_t ctr_hi = static_cast<uint8_t>((room >> 8) & 0xFF);
-    uint8_t d65[8] = {ctr_lo, ctr_hi, d3_vals[status_seq_], 0x00, 0x00, 0x00, 0x00, 0x00};
+    const uint8_t d65[8] = {ctr_lo, ctr_hi, d3_vals[status_seq_], 0x00, 0x00, 0x00, 0x00, 0x00};
     send_frame_(0x65, d65, 8);
     t_burst_frame_last_ = now;
     status_burst_idx_++;
@@ -1460,12 +1572,14 @@ void EsparCanComponent::publish_fault_(const std::string &msg) {
 }
 
 void EsparCanComponent::dump_config() {
-  ESP_LOGCONFIG(TAG, "Espar Airtronic S3 CAN Controller:");
-  ESP_LOGCONFIG(TAG, "  CAN TX: GPIO%d  RX: GPIO%d  500 kbps", CAN_TX_PIN, CAN_RX_PIN);
+  ESP_LOGCONFIG(TAG, "Espar Airtronic CAN Controller:");
+  ESP_LOGCONFIG(TAG, "  CAN TX: GPIO%d  RX: GPIO%d  500 kbps", can_tx_pin_, can_rx_pin_);
   ESP_LOGCONFIG(TAG, "  Cabin temp unit: %s", cabin_temp_fahrenheit_ ? "fahrenheit (converting °F→°C)" : "celsius (passthrough)");
   ESP_LOGCONFIG(TAG, "  Controller ID (0x60D D3-D5): %02X %02X %02X | 0x62 D8: 0x%02X",
                 ctrl_id_[0], ctrl_id_[1], ctrl_id_[2], init_62_last_);
   ESP_LOGCONFIG(TAG, "  Auto-clear IDLE lock: %s", auto_clear_idle_lock_ ? "yes" : "no");
+  ESP_LOGCONFIG(TAG, "  Cohabitation (control unit 2 next to an EasyStart Pro): %s", coh_enabled_ ? "on" : "off");
+  if (tx_standby_) ESP_LOGCONFIG(TAG, "  CAN standby: nothing sent as unit 1 (Pro emulation)");
   ESP_LOGCONFIG(TAG, "  Regulation: heater, on %s",
                 room_sensor_controller_ && current_temp_sensor_ != nullptr
                     ? "current_temperature_sensor (its own sensor while that is unavailable or stale)"
@@ -1483,6 +1597,8 @@ void EsparCanComponent::dump_config() {
     ESP_LOGCONFIG(TAG, "  Diagnostics (UDS 0x%03lX → 0x%03lX, read-only): every %lus while active, %lus while idle",
                   (unsigned long) DIAG_REQUEST_ID, (unsigned long) DIAG_RESPONSE_ID,
                   (unsigned long)(diag_interval_ms_ / 1000), (unsigned long)(DIAG_IDLE_INTERVAL_MS / 1000));
+    if (diag_in_standby_)
+      ESP_LOGCONFIG(TAG, "  Diagnostics also in CAN standby, only while the bus is awake");
     LOG_BINARY_SENSOR("  ", "Flame Detected",      flame_detected_sensor_);
     LOG_TEXT_SENSOR("  ",   "Combustion Phase",    combustion_phase_sensor_);
     LOG_SENSOR("  ",        "Flame Temperature",   flame_temperature_sensor_);

@@ -1,0 +1,43 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  firmware-tests:
+    name: Firmware and tool tests (on the PC, no hardware)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest
+      - run: pytest -q tests tools/tests
+
+  compile:
+    name: Compile ${{ matrix.config }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - espar-heater-cohabitation.yaml
+          - espar-heater.yaml
+          - espar-heater-full.yaml
+          - espar-heater-waveshare-s3.yaml
+          - espar-capture-waveshare-s3.yaml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install esphome
+      - name: Throw-away secrets
+        working-directory: esphome
+        run: |
+          key=$(python -c "import base64, os; print(base64.b64encode(os.urandom(32)).decode())")
+          sed "s|paste-generated-key-here|$key|" secrets.yaml.example > secrets.yaml
+      - run: esphome compile ${{ matrix.config }}
+        working-directory: esphome

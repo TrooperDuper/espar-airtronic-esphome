@@ -157,10 +157,27 @@ espar_can:
                                         # heater is busy stops it normally and keeps the bus alive until
                                         # the reboot (no P000307/P000440). Climate comes back Off. #27
 
+  can_tx_pin: 27                        # optional; CAN TX GPIO (default: WeAct CAN485 V1.0)
+  can_rx_pin: 26                        # optional; CAN RX GPIO (Waveshare ESP32-S3-RS485-CAN: 15 / 16)
   controller_id: 0x82B609               # optional; 24-bit ID sent in 0x60D D3–D5 (default shown)
   init_0x62_byte: 0xF1                  # optional; last byte of init frame 0x62 (default shown)
                                         # The heater accepted every value tested; leave as-is unless
                                         # you're doing multi-controller experiments.
+  start_in_standby: false               # optional; true = boot in CAN standby, nothing is sent until
+                                        # set_tx_standby(false) or set_cohabitation(true)
+
+  cohabitation:                         # optional entities of the cohabitation mode (control unit 2
+    status:                             # next to an EasyStart Pro, see below and docs/cohabitation.md)
+      name: "Espar Cohabitation"        # Off / Standby / Waking / Present / Request sent / Refused /
+    remaining_time:                     #   No remote / Mismatch
+      name: "Espar Remaining Time"      # min left of the current run
+  bus:                                  # optional CAN activity entities
+    status:
+      name: "Espar CAN Bus"             # Actif / Dormant
+    frames_per_second:
+      name: "Espar CAN Frames"
+    idle_time:
+      name: "Espar CAN Idle"            # s without a received frame
 
   heater_state:                         # optional text sensor: STARTUP/IDLE/HEATING/FAN/COOLDOWN/UNKNOWN
     name: "Espar Heater State"
@@ -175,6 +192,8 @@ espar_can:
 
   diagnostics:                          # optional, read-only heater diagnostics — off unless present
     update_interval: 10s                # see "Heater diagnostics" below
+    in_standby: false                   # true = also read in CAN standby (another controller in
+                                        # charge), only while the bus is awake
     flame_detected:
       name: "Espar Flame"
 ```
@@ -194,6 +213,29 @@ If another controller (e.g. a real EasyStart Pro) appears on the bus while the W
 The WeAct currently *emulates the EasyStart Pro*: it sends the same CAN IDs (0x54–0x57, 0x60D, 0x65). With a real Pro also transmitting, the heater raises fault **P000342**, "invalid configuration: too many CAN units" (wording from Eberspächer's Hydronic S3 repair instructions, via [@farnham26](https://github.com/farnham26); see [docs/fault-codes.md](../docs/fault-codes.md)). The heater accepts one control unit at a time (and on [@farnham26](https://github.com/farnham26)'s Hydronic, the EasyStart answered another controller's frames by sending "off"). (The "ADR" sometimes shown with it is Eberspächer's dangerous-goods mode, not a bus address; thanks to Greg ([@gregoryxxxxxx](https://github.com/gregoryxxxxxx)) for spotting it.) Turn on CAN Standby whenever a real Pro is on the bus.
 
 The `Espar CAN Standby` switch (defined in `espar-heater.yaml`) suspends all outbound frames from the WeAct without physically unplugging anything. Turning it ON from HA before connecting an OEM tool prevents the conflict. Turning it OFF afterwards automatically re-runs the CAN handshake.
+
+### Keeping the EasyStart Pro: cohabitation (control unit 2)
+
+Instead of replacing the Pro, the node can join the bus as the **second control unit** the EasyStart system allows. HA then asks the Pro, which runs the heater and shows it on its screen; the Pro's own buttons keep working. Tested on an Airtronic D2 24 V only. Protocol, setup (a regroup on the Pro, again after each power cut of the Pro) and the tests behind it: [docs/cohabitation.md](../docs/cohabitation.md). Ready-made config: [`espar-heater-cohabitation.yaml`](espar-heater-cohabitation.yaml) (board, network and options chosen at the top).
+
+```yaml
+espar_can:
+  start_in_standby: true                # never a frame as unit 1
+  cohabitation:
+    status:
+      name: "Espar Cohabitation"
+switch:
+  - platform: template
+    name: "Espar Cohabitation"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    turn_on_action:
+      - lambda: id(espar).set_cohabitation(true);
+    turn_off_action:
+      - lambda: id(espar).set_cohabitation(false);
+```
+
+In this mode the climate entity sends requests to the Pro and shows what the Pro does. Also available from lambdas: `refresh_once()` (wake the bus for one read of everything), `set_keep_awake(true)` (keep the bus awake up to 2 min), `coh_set_clock(...)`, `coh_set_timer(...)`.
 
 ---
 
@@ -218,7 +260,8 @@ espar_can:
     flame_detected:                     # binary: the heater's own flame detection (FD0F)
       name: "Espar Flame"
     combustion_phase:                   # text: Off / Startup / Pre-glow / Ignition / Flame ramp-up /
-      name: "Espar Phase"               #       Burning / Control pause / Cooldown / Ventilation
+      name: "Espar Phase"               #       Burning / Control pause / Cooldown / Ventilation;
+                                        #       D2 24 V: Warm-up / Warm-up (restart) / Cooldown before pause
     flame_temperature:                  # °C, flame sensor
       name: "Espar Flame Temperature"
     supply_voltage:                     # V

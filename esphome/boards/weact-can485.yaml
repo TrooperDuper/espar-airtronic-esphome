@@ -1,0 +1,10 @@
+# WeAct CAN485 V1.0 (ESP32-D0WD-V3 + CAN transceiver). Its 120 Ω switch must be OFF
+# (the board taps the bus mid-way). Notes: docs/hardware-setup.md
+substitutions:
+  can_tx_pin: "27"
+  can_rx_pin: "26"
+
+esp32:
+  board: esp32dev
+  framework:
+    type: arduino
